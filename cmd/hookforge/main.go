@@ -11,6 +11,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/ronishg27/HookForge/internal/config"
+	"github.com/ronishg27/HookForge/internal/database"
 )
 
 func main() {
@@ -22,7 +23,6 @@ func main() {
 }
 
 func run() error {
-
 	if err := loadLocalEnv(); err != nil {
 		return err
 	}
@@ -34,6 +34,13 @@ func run() error {
 
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
+
+	pool, err := database.NewPool(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("initialize database: %w", err)
+	}
+
+	defer pool.Close()
 
 	logger.Info(
 		"starting HookForge",
