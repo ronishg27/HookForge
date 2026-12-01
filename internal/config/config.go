@@ -1,0 +1,197 @@
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	AppEnv                 string
+	AppPort                int
+	LogLevel               string
+	DatabaseURL            string
+	WorkerCount            int
+	WorkerChannelCapacity  int
+	DispatcherPollInterval time.Duration
+	DeliveryLeaseDuration  time.Duration
+	LeaseRenewalInterval   time.Duration
+	DeliveryHTTPTimeout    time.Duration
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		AppEnv:                 getEnv("APP_ENV", "development"),
+		AppPort:                8080,
+		LogLevel:               strings.ToLower(getEnv("LOG_LEVEL", "debug")),
+		DatabaseURL:            strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		WorkerCount:            5,
+		WorkerChannelCapacity:  20,
+		DispatcherPollInterval: time.Second,
+		DeliveryLeaseDuration:  30 * time.Second,
+		LeaseRenewalInterval:   10 * time.Second,
+		DeliveryHTTPTimeout:    10 * time.Second,
+	}
+
+	var err error
+
+	if cfg.AppPort, err = getIntEnv("APP_PORT", cfg.AppPort); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.WorkerCount, err = getIntEnv("WORKER_COUNT", cfg.WorkerCount); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.WorkerChannelCapacity, err = getIntEnv(
+		"WORKER_CHANNEL_CAPACITY",
+		cfg.WorkerChannelCapacity,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.DispatcherPollInterval, err = getDurationEnv(
+		"DISPATCHER_POLL_INTERVAL",
+		cfg.DispatcherPollInterval,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.DeliveryLeaseDuration, err = getDurationEnv(
+		"DELIVERY_LEASE_DURATION",
+		cfg.DeliveryLeaseDuration,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.LeaseRenewalInterval, err = getDurationEnv(
+		"LEASE_RENEWAL_INTERVAL",
+		cfg.LeaseRenewalInterval,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.DeliveryHTTPTimeout, err = getDurationEnv(
+		"DELIVERY_HTTP_TIMEOUT",
+		cfg.DeliveryHTTPTimeout,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if err := validate(cfg); err != nil {
+		return Config{}, err
+	}
+
+	return cfg, nil
+}
+
+func getEnv(key, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func getIntEnv(key string, fallback int) (int, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a valid integer", key)
+	}
+
+	return parsed, nil
+}
+
+func getDurationEnv(key string, fallback time.Duration) (time.Duration, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+
+	parsed, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a valid duration", key)
+	}
+
+	return parsed, nil
+}
+
+func validate(cfg Config) error {
+	switch cfg.AppEnv {
+	case "development", "test", "production":
+	default:
+		return fmt.Errorf("APP_ENV must be development, test, or production")
+	}
+
+	if cfg.AppPort < 1 || cfg.AppPort > 65535 {
+		return fmt.Errorf("APP_PORT must be between 1 and 65535")
+	}
+
+	switch cfg.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("LOG_LEVEL must be debug, info, warn, or error")
+	}
+
+	if cfg.DatabaseURL == "" {
+		return fmt.Errorf("DATABASE_URL is required")
+	}
+
+	if err := validateDatabaseURL(cfg.DatabaseURL); err != nil {
+		return err
+	}
+
+	if cfg.WorkerCount <= 0 {
+		return fmt.Errorf("WORKER_COUNT must be greater than zero")
+	}
+
+	if cfg.WorkerChannelCapacity <= 0 {
+		return fmt.Errorf("WORKER_CHANNEL_CAPACITY must be greater than zero")
+	}
+
+	if cfg.DispatcherPollInterval <= 0 {
+		return fmt.Errorf("DISPATCHER_POLL_INTERVAL must be positive")
+	}
+
+	if cfg.DeliveryLeaseDuration <= 0 {
+		return fmt.Errorf("DELIVERY_LEASE_DURATION must be positive")
+	}
+
+	if cfg.LeaseRenewalInterval <= 0 {
+		return fmt.Errorf("LEASE_RENEWAL_INTERVAL must be positive")
+	}
+
+	if cfg.LeaseRenewalInterval >= cfg.DeliveryLeaseDuration {
+		return fmt.Errorf("LEASE_RENEWAL_INTERVAL must be shorter than DELIVERY_LEASE_DURATION")
+	}
+
+	if cfg.DeliveryHTTPTimeout <= 0 {
+		return fmt.Errorf("DELIVERY_HTTP_TIMEOUT must be positive")
+	}
+
+	return nil
+}
+
+func validateDatabaseURL(rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("DATABASE_URL must be a valid PostgreSQL connection URL")
+	}
+
+	if (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") ||
+		parsed.Host == "" ||
+		parsed.Path == "" ||
+		parsed.Path == "/" {
+		return fmt.Errorf("DATABASE_URL must be a PostgreSQL URL with a host and database name")
+	}
+
+	return nil
+}
