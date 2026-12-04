@@ -14,7 +14,8 @@ type SubscriptionRepository interface {
 
 	ListByEndpointID(
 		ctx context.Context,
-		endpointID string,
+		tenantID uuid.UUID,
+		endpointID uuid.UUID,
 	) ([]EndpointSubscription, error)
 
 	ReplaceAll(
@@ -28,6 +29,6 @@ type SubscriptionRepository interface {
 		ctx context.Context,
 		tenantID uuid.UUID,
 		endpointID uuid.UUID,
-		eventTypes string,
+		eventType string,
 	) error
 }
