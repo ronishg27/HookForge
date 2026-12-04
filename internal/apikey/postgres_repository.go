@@ -7,18 +7,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ronishg27/HookForge/internal/database"
 )
 
 type PostgresRepository struct {
-	pool *pgxpool.Pool
+	db database.Querier
 }
 
 var _ Repository = (*PostgresRepository)(nil)
 
-func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
+func NewPostgresRepository(db database.Querier) *PostgresRepository {
 	return &PostgresRepository{
-		pool: pool,
+		db: db,
 	}
 }
 
@@ -37,7 +37,7 @@ func (p *PostgresRepository) Create(ctx context.Context, key *APIKey) error {
 		RETURNING created_at
 	`
 
-	err := p.pool.QueryRow(
+	err := p.db.QueryRow(
 		ctx,
 		query,
 		key.ID,
@@ -64,7 +64,7 @@ func (p *PostgresRepository) GetByHash(ctx context.Context, hash string) (*APIKe
 	`
 
 	key := &APIKey{}
-	err := p.pool.QueryRow(ctx, query, hash).Scan(
+	err := p.db.QueryRow(ctx, query, hash).Scan(
 		&key.ID,
 		&key.TenantID,
 		&key.Name,
@@ -104,7 +104,7 @@ func (p *PostgresRepository) ListByTenantID(ctx context.Context, tenantID uuid.U
 		ORDER BY created_at DESC, id DESC
 	`
 
-	rows, err := p.pool.Query(ctx, query, tenantID)
+	rows, err := p.db.Query(ctx, query, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("list API keys by tenant ID: %w", err)
 	}
@@ -147,7 +147,7 @@ func (p *PostgresRepository) Revoke(ctx context.Context, tenantID uuid.UUID, key
 		WHERE tenant_id = $1 AND id = $2
 	`
 
-	result, err := p.pool.Exec(ctx, query, tenantID, keyID)
+	result, err := p.db.Exec(ctx, query, tenantID, keyID)
 	if err != nil {
 		return fmt.Errorf("revoke API key: %w", err)
 	}
@@ -167,7 +167,7 @@ func (p *PostgresRepository) UpdateLastUsed(ctx context.Context, keyID uuid.UUID
 		WHERE id = $1
 	`
 
-	result, err := p.pool.Exec(ctx, query, keyID)
+	result, err := p.db.Exec(ctx, query, keyID)
 	if err != nil {
 		return fmt.Errorf("update last used at: %w", err)
 	}

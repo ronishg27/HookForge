@@ -2,40 +2,21 @@ package apikey
 
 import (
 	"context"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ronishg27/HookForge/internal/testsupport"
 )
 
 func setupAPIKeyRepository(t *testing.T) (*PostgresRepository, uuid.UUID) {
 	t.Helper()
 
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("DATABASE_URL is not configured; skipping integration test")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatalf("create database pool: %v", err)
-	}
-
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		t.Fatalf("connect to database: %v", err)
-	}
-
-	t.Cleanup(pool.Close)
+	pool := testsupport.OpenPool(t)
+	tx := testsupport.BeginTx(t, pool)
 
 	tenantID := uuid.New()
 
-	_, err = pool.Exec(
+	_, err := tx.Exec(
 		context.Background(),
 		"INSERT INTO tenants (id, name) VALUES ($1, $2)",
 		tenantID,
@@ -45,18 +26,7 @@ func setupAPIKeyRepository(t *testing.T) (*PostgresRepository, uuid.UUID) {
 		t.Fatalf("create test tenant: %v", err)
 	}
 
-	t.Cleanup(func() {
-		_, err := pool.Exec(
-			context.Background(),
-			"DELETE FROM tenants WHERE id = $1",
-			tenantID,
-		)
-		if err != nil {
-			t.Errorf("cleanup test tenant: %v", err)
-		}
-	})
-
-	return NewPostgresRepository(pool), tenantID
+	return NewPostgresRepository(tx), tenantID
 }
 
 func newTestAPIKey(tenantID uuid.UUID) *APIKey {

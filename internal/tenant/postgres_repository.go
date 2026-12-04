@@ -7,18 +7,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ronishg27/HookForge/internal/database"
 )
 
 type PostgresRepository struct {
-	pool *pgxpool.Pool
+	db database.Querier
 }
 
 var _ Repository = (*PostgresRepository)(nil)
 
-func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
+func NewPostgresRepository(db database.Querier) *PostgresRepository {
 	return &PostgresRepository{
-		pool: pool,
+		db: db,
 	}
 }
 
@@ -30,7 +30,7 @@ func (r *PostgresRepository) Create(ctx context.Context, tenant *Tenant) error {
 	RETURNING created_at, updated_at
 	`
 
-	err := r.pool.QueryRow(
+	err := r.db.QueryRow(
 		ctx,
 		query,
 		tenant.ID,
@@ -60,7 +60,7 @@ func (r *PostgresRepository) GetByID(
 
 	tenant := &Tenant{}
 
-	err := r.pool.QueryRow(
+	err := r.db.QueryRow(
 		ctx,
 		query,
 		id,

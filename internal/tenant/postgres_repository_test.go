@@ -2,38 +2,19 @@ package tenant
 
 import (
 	"context"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ronishg27/HookForge/internal/testsupport"
 )
 
 func setupTenantRepository(t *testing.T) *PostgresRepository {
 	t.Helper()
 
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("DATABASE_URL is not configured; skipping integration test")
-	}
+	pool := testsupport.OpenPool(t)
+	tx := testsupport.BeginTx(t, pool)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, databaseURL)
-	if err != nil {
-		t.Fatalf("create database pool: %v", err)
-	}
-
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		t.Fatalf("connect to database: %v", err)
-	}
-
-	t.Cleanup(pool.Close)
-
-	return NewPostgresRepository(pool)
+	return NewPostgresRepository(tx)
 }
 
 func TestPostgresRepository_Create(t *testing.T) {
@@ -48,17 +29,6 @@ func TestPostgresRepository_Create(t *testing.T) {
 	if err := repo.Create(ctx, tenant); err != nil {
 		t.Fatalf("create tenant: %v", err)
 	}
-
-	t.Cleanup(func() {
-		_, err := repo.pool.Exec(
-			context.Background(),
-			"DELETE FROM tenants WHERE id = $1",
-			tenant.ID,
-		)
-		if err != nil {
-			t.Errorf("cleanup tenant: %v", err)
-		}
-	})
 
 	if tenant.CreatedAt.IsZero() {
 		t.Error("expected CreatedAt to be populated")
@@ -81,17 +51,6 @@ func TestPostgresRepository_GetByID(t *testing.T) {
 	if err := repo.Create(ctx, original); err != nil {
 		t.Fatalf("create tenant: %v", err)
 	}
-
-	t.Cleanup(func() {
-		_, err := repo.pool.Exec(
-			context.Background(),
-			"DELETE FROM tenants WHERE id = $1",
-			original.ID,
-		)
-		if err != nil {
-			t.Errorf("cleanup tenant: %v", err)
-		}
-	})
 
 	got, err := repo.GetByID(ctx, original.ID)
 	if err != nil {
