@@ -1,0 +1,129 @@
+package apikey
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+type IssuedKey struct {
+	APIKey APIKey
+	RawKey string
+}
+
+type Service struct {
+	repo Repository
+}
+
+func NewService(repo Repository) *Service {
+	return &Service{repo: repo}
+}
+
+func (s *Service) CreateKey(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	name string,
+) (*IssuedKey, error) {
+
+	if tenantID == uuid.Nil {
+		return nil, fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: key name is required", ErrInvalidInput)
+	}
+
+	if utf8.RuneCountInString(name) > 100 {
+		return nil, fmt.Errorf("%w: key name must not exceed 100 characters", ErrInvalidInput)
+	}
+
+	rawKey, err := generateRawKey()
+
+	if err != nil {
+		return nil, fmt.Errorf("generate API key: %w", err)
+	}
+
+	key := &APIKey{
+		ID:        uuid.New(),
+		TenantID:  tenantID,
+		Name:      name,
+		KeyPrefix: extractKeyPrefix(rawKey),
+		KeyHash:   hashKey(rawKey),
+	}
+
+	if err := s.repo.Create(ctx, key); err != nil {
+		return nil, fmt.Errorf("persist API key: %w", err)
+	}
+
+	return &IssuedKey{
+		APIKey: *key,
+		RawKey: rawKey,
+	}, nil
+}
+
+func (s *Service) Validate(
+	ctx context.Context,
+	rawKey string,
+) (*APIKey, error) {
+
+	if !isValidKeyFormat(rawKey) {
+		return nil, ErrInvalidKey
+	}
+
+	keyHash := hashKey(rawKey)
+
+	apiKey, err := s.repo.GetByHash(ctx, keyHash)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrInvalidKey
+		}
+		return nil, fmt.Errorf("retrieve API key: %w", err)
+	}
+
+	if apiKey == nil || apiKey.RevokedAt != nil {
+		return nil, ErrInvalidKey
+	}
+
+	// update last used timestamp will be handled by the middleware.
+	return apiKey, nil
+}
+
+func (s *Service) List(
+	ctx context.Context,
+	tenantID uuid.UUID,
+) ([]APIKey, error) {
+	if tenantID == uuid.Nil {
+		return nil, fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
+	}
+
+	keys, err := s.repo.ListByTenantID(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list API keys: %w", err)
+	}
+	return keys, nil
+}
+
+func (s *Service) Revoke(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	keyID uuid.UUID,
+) error {
+
+	if tenantID == uuid.Nil {
+		return fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
+	}
+
+	if keyID == uuid.Nil {
+		return fmt.Errorf("%w: key ID is required", ErrInvalidInput)
+	}
+
+	if err := s.repo.Revoke(ctx, tenantID, keyID); err != nil {
+		return fmt.Errorf("revoke API key: %w", err)
+	}
+	return nil
+}
