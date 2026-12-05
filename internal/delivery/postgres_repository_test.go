@@ -1306,3 +1306,156 @@ func TestPostgresRepository_ListAttempts_NotFound(t *testing.T) {
 		t.Fatalf("expected ErrNotFound for missing delivery, got %v", err)
 	}
 }
+
+func TestPostgresRepository_RecoverExpiredLeases(t *testing.T) {
+	ctx, pool, tenantID, eventID, endpointID := setupDeliveryTest(t)
+
+	repo := NewPostgresRepository(pool)
+
+	attempt, _ := createClaimedTestAttempt(
+		t, ctx, repo, tenantID, eventID, endpointID,
+	)
+
+	// Simulate a worker crash by expiring the lease.
+	_, err := pool.Exec(ctx, `
+		UPDATE deliveries
+		SET lease_expires_at = NOW() - INTERVAL '1 second'
+		WHERE id = $1
+	`, attempt.DeliveryID)
+	if err != nil {
+		t.Fatalf("expire delivery lease: %v", err)
+	}
+
+	recovered, err := repo.RecoverExpiredLeases(ctx, 100)
+	if err != nil {
+		t.Fatalf("recover expired leases: %v", err)
+	}
+
+	if recovered != 1 {
+		t.Fatalf("expected 1 recovered delivery, got %d", recovered)
+	}
+
+	updated, err := repo.GetByID(ctx, tenantID, attempt.DeliveryID)
+	if err != nil {
+		t.Fatalf("get recovered delivery: %v", err)
+	}
+
+	if updated.Status != StatusRetryScheduled {
+		t.Errorf("expected status %q, got %q", StatusRetryScheduled, updated.Status)
+	}
+
+	if updated.LeaseToken != nil || updated.LeaseExpiresAt != nil {
+		t.Error("expected expired lease information to be cleared")
+	}
+
+	if updated.CompletedAt != nil {
+		t.Error("expected completion time to remain nil")
+	}
+
+	if updated.AttemptCount != 1 {
+		t.Errorf("expected attempt count 1, got %d", updated.AttemptCount)
+	}
+
+	if updated.NextAttemptAt.After(time.Now().UTC()) {
+		t.Errorf("expected next attempt time to be due, got %v", updated.NextAttemptAt)
+	}
+
+	// The interrupted attempt must remain in history.
+	attempts, err := repo.ListAttempts(ctx, tenantID, attempt.DeliveryID)
+	if err != nil {
+		t.Fatalf("list attempts: %v", err)
+	}
+
+	if len(attempts) != 1 {
+		t.Fatalf("expected interrupted attempt to remain, got %d attempts", len(attempts))
+	}
+
+	if attempts[0].CompletedAt != nil {
+		t.Error("expected interrupted attempt to remain incomplete")
+	}
+}
+
+func TestPostgresRepository_RecoverExpiredLeases_Limit(t *testing.T) {
+	ctx, pool, tenantID, eventID, endpointID := setupDeliveryTest(t)
+
+	repo := NewPostgresRepository(pool)
+
+	const deliveryCount = 3
+
+	for i := 0; i < deliveryCount; i++ {
+		d := newTestDelivery(tenantID, eventID, endpointID)
+
+		if err := repo.Create(ctx, d); err != nil {
+			t.Fatalf("create delivery: %v", err)
+		}
+	}
+
+	claimed, err := repo.ClaimReady(ctx, deliveryCount, 30*time.Second)
+	if err != nil {
+		t.Fatalf("claim deliveries: %v", err)
+	}
+
+	if len(claimed) != deliveryCount {
+		t.Fatalf("expected %d claimed deliveries, got %d", deliveryCount, len(claimed))
+	}
+
+	_, err = pool.Exec(ctx, `
+		UPDATE deliveries
+		SET lease_expires_at = NOW() - INTERVAL '1 second'
+		WHERE tenant_id = $1
+	`, tenantID)
+	if err != nil {
+		t.Fatalf("expire delivery leases: %v", err)
+	}
+
+	recovered, err := repo.RecoverExpiredLeases(ctx, 2)
+	if err != nil {
+		t.Fatalf("recover expired leases: %v", err)
+	}
+
+	if recovered != 2 {
+		t.Errorf("expected 2 recovered deliveries, got %d", recovered)
+	}
+
+	var retryCount int
+	err = pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM deliveries
+		WHERE tenant_id = $1 AND status = 'retry_scheduled'
+	`, tenantID).Scan(&retryCount)
+	if err != nil {
+		t.Fatalf("count recovered deliveries: %v", err)
+	}
+
+	if retryCount != 2 {
+		t.Errorf("expected 2 retry-scheduled deliveries, got %d", retryCount)
+	}
+
+	var processingCount int
+	err = pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM deliveries
+		WHERE tenant_id = $1 AND status = 'processing'
+	`, tenantID).Scan(&processingCount)
+	if err != nil {
+		t.Fatalf("count processing deliveries: %v", err)
+	}
+
+	if processingCount != 1 {
+		t.Errorf("expected 1 unrecovered delivery, got %d", processingCount)
+	}
+}
+
+func TestPostgresRepository_RecoverExpiredLeases_InvalidLimit(t *testing.T) {
+	ctx, pool, _, _, _ := setupDeliveryTest(t)
+
+	repo := NewPostgresRepository(pool)
+
+	for _, limit := range []int{0, -1} {
+		_, err := repo.RecoverExpiredLeases(ctx, limit)
+
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("limit %d: expected ErrInvalidInput, got %v", limit, err)
+		}
+	}
+}

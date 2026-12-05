@@ -72,4 +72,9 @@ type Repository interface {
 		tenantID uuid.UUID,
 		deliveryID uuid.UUID,
 	) ([]DeliveryAttempt, error)
+
+	RecoverExpiredLeases(
+		ctx context.Context,
+		limit int,
+	) (int, error)
 }

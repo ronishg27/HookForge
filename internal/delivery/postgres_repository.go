@@ -559,6 +559,42 @@ func (r *PostgresRepository) ListAttempts(
 	return attempts, nil
 }
 
+func (r *PostgresRepository) RecoverExpiredLeases(
+	ctx context.Context,
+	limit int,
+) (int, error) {
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: recovery limit must be positive", ErrInvalidInput)
+	}
+
+	tag, err := r.db.Exec(ctx, `
+		WITH expired_deliveries AS (
+			SELECT id
+			FROM deliveries
+			WHERE status = 'processing'
+			  AND lease_expires_at <= NOW()
+			ORDER BY lease_expires_at, id
+			LIMIT $1
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE deliveries AS d
+		SET
+			status = 'retry_scheduled',
+			next_attempt_at = NOW(),
+			lease_token = NULL,
+			lease_expires_at = NULL,
+			updated_at = NOW()
+		FROM expired_deliveries
+		WHERE d.id = expired_deliveries.id
+	`, limit)
+
+	if err != nil {
+		return 0, fmt.Errorf("recover expired delivery leases: %w", err)
+	}
+
+	return int(tag.RowsAffected()), nil
+}
+
 var _ Repository = (*PostgresRepository)(nil)
 
 func NewPostgresRepository(db database.Querier) *PostgresRepository {
