@@ -57,11 +57,18 @@ func New(
 		return nil, fmt.Errorf("initialize webhook client: %w", err)
 	}
 
+	retryPolicy, err := worker.NewRetryPolicy(
+		cfg.MaxDeliveryAttempts,
+		cfg.RetryInitialDelay,
+		cfg.RetryMaxDelay,
+	)
+
 	processor, err := worker.NewWebhookDeliveryProcessor(
 		eventRepo,
 		endpointService,
 		deliveryRepo,
 		webhookClient,
+		retryPolicy,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("initialize webhook processor: %w", err)

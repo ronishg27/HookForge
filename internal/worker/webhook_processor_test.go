@@ -58,19 +58,23 @@ func (f *fakeEndpointReader) GetSigningSecret(
 }
 
 type fakeDeliveryExecutionRepository struct {
-	attempt *delivery.DeliveryAttempt
+	attempt       *delivery.DeliveryAttempt
+	attemptNumber int
 
-	startErr     error
-	completeErr  error
-	deliveredErr error
-	failedErr    error
+	startErr          error
+	completeErr       error
+	deliveredErr      error
+	failedErr         error
+	retryScheduledErr error
 
-	startCalls     int
-	completeCalls  int
-	deliveredCalls int
-	failedCalls    int
+	startCalls          int
+	completeCalls       int
+	deliveredCalls      int
+	failedCalls         int
+	retryScheduledCalls int
 
-	lastAttemptResult delivery.AttemptResult
+	lastAttemptResult    delivery.AttemptResult
+	lastScheduledRetryAt time.Time
 }
 
 func (f *fakeDeliveryExecutionRepository) StartAttempt(
@@ -85,10 +89,15 @@ func (f *fakeDeliveryExecutionRepository) StartAttempt(
 	}
 
 	attempt := &delivery.DeliveryAttempt{
-		ID:            uuid.New(),
-		DeliveryID:    deliveryID,
-		AttemptNumber: 1,
-		StartedAt:     time.Now().UTC(),
+		ID:         uuid.New(),
+		DeliveryID: deliveryID,
+		AttemptNumber: func() int {
+			if f.attemptNumber > 0 {
+				return f.attemptNumber
+			}
+			return 1
+		}(),
+		StartedAt: time.Now().UTC(),
 	}
 
 	f.attempt = attempt
@@ -180,17 +189,23 @@ func newWebhookProcessorFixture() (
 
 	webhookSender := &fakeWebhookSender{
 		result: &webhook.HTTPResult{
-			ResponseStatus: intPointer(200),
-			ResponseBody:   stringPointer(`{"received":true}`),
-			DurationMS:     45,
+			ResponseStatus: new(200),
+			ResponseBody: func() *string {
+				value := `{"received":true}`
+				return &value
+			}(),
+			DurationMS: 45,
 		},
 	}
+
+	retryPolicy, _ := NewRetryPolicy(8, 5*time.Second, time.Hour)
 
 	processor, _ := NewWebhookDeliveryProcessor(
 		eventReader,
 		endpointReader,
 		deliveryRepository,
 		webhookSender,
+		retryPolicy,
 	)
 
 	d := delivery.Delivery{
@@ -318,8 +333,8 @@ func TestWebhookDeliveryProcessor_Process_NetworkFailure(t *testing.T) {
 
 	err := processor.Process(context.Background(), d)
 
-	if !errors.Is(err, sender.err) {
-		t.Fatalf("expected network error, got %v", err)
+	if err != nil {
+		t.Fatalf("expected retry to be scheduled without error, got %v", err)
 	}
 
 	if deliveries.startCalls != 1 {
@@ -328,6 +343,14 @@ func TestWebhookDeliveryProcessor_Process_NetworkFailure(t *testing.T) {
 
 	if deliveries.completeCalls != 1 {
 		t.Errorf("expected failed attempt to be persisted, got %d completions", deliveries.completeCalls)
+	}
+
+	if deliveries.retryScheduledCalls != 1 {
+		t.Errorf("expected 1 retry to be scheduled, got %d", deliveries.retryScheduledCalls)
+	}
+
+	if deliveries.failedCalls != 0 {
+		t.Error("retryable network failure must not mark delivery as failed")
 	}
 
 	if deliveries.lastAttemptResult.ErrorMessage == nil {
@@ -354,12 +377,20 @@ func TestWebhookDeliveryProcessor_Process_HTTPFailure(t *testing.T) {
 	}
 
 	err := processor.Process(context.Background(), d)
-	if err == nil {
-		t.Fatal("expected HTTP failure")
+	if err != nil {
+		t.Fatalf("expected retry to be scheduled without error, got %v", err)
 	}
 
 	if deliveries.completeCalls != 1 {
 		t.Errorf("expected HTTP outcome to be recorded, got %d", deliveries.completeCalls)
+	}
+
+	if deliveries.retryScheduledCalls != 1 {
+		t.Errorf("expected 1 retry to be scheduled, got %d", deliveries.retryScheduledCalls)
+	}
+
+	if deliveries.failedCalls != 0 {
+		t.Error("retryable HTTP 503 must not mark delivery as failed")
 	}
 
 	if deliveries.deliveredCalls != 0 {
@@ -369,6 +400,75 @@ func TestWebhookDeliveryProcessor_Process_HTTPFailure(t *testing.T) {
 	if deliveries.lastAttemptResult.ResponseStatus == nil ||
 		*deliveries.lastAttemptResult.ResponseStatus != 503 {
 		t.Error("expected HTTP 503 to be recorded")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_PermanentHTTPFailure(t *testing.T) {
+	processor, _, _, deliveries, sender, d :=
+		newWebhookProcessorFixture()
+
+	sender.result = &webhook.HTTPResult{
+		ResponseStatus: intPointer(400),
+		ResponseBody:   stringPointer(`{"error":"bad request"}`),
+		DurationMS:     50,
+	}
+
+	err := processor.Process(context.Background(), d)
+	if err != nil {
+		t.Fatalf("process permanent HTTP failure: %v", err)
+	}
+
+	if deliveries.completeCalls != 1 {
+		t.Errorf("expected 1 completed attempt, got %d", deliveries.completeCalls)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected 1 failure transition, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.retryScheduledCalls != 0 {
+		t.Errorf("expected no retry, got %d scheduled retries", deliveries.retryScheduledCalls)
+	}
+
+	if deliveries.deliveredCalls != 0 {
+		t.Error("permanent HTTP failure must not mark delivery as delivered")
+	}
+
+	if deliveries.lastAttemptResult.ResponseStatus == nil ||
+		*deliveries.lastAttemptResult.ResponseStatus != 400 {
+		t.Error("expected HTTP 400 to be recorded")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_RetryExhausted(t *testing.T) {
+	processor, _, _, deliveries, sender, d :=
+		newWebhookProcessorFixture()
+
+	// The configured policy allows 8 total attempts.
+	deliveries.attemptNumber = 8
+
+	sender.err = errors.New("connection refused")
+	sender.result = nil
+
+	err := processor.Process(context.Background(), d)
+	if err != nil {
+		t.Fatalf("process exhausted delivery: %v", err)
+	}
+
+	if deliveries.completeCalls != 1 {
+		t.Errorf("expected 1 completed attempt, got %d", deliveries.completeCalls)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected 1 failure transition, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.retryScheduledCalls != 0 {
+		t.Errorf("expected no retry after exhaustion, got %d", deliveries.retryScheduledCalls)
+	}
+
+	if deliveries.deliveredCalls != 0 {
+		t.Error("exhausted delivery must not be marked delivered")
 	}
 }
 
@@ -497,5 +597,52 @@ func TestWebhookDeliveryProcessor_Process_MarkDeliveredFailure(t *testing.T) {
 
 	if deliveries.deliveredCalls != 1 {
 		t.Errorf("expected 1 delivery transition attempt, got %d", deliveries.deliveredCalls)
+	}
+}
+
+func (f *fakeDeliveryExecutionRepository) ScheduleRetry(
+	_ context.Context,
+	_ uuid.UUID,
+	_ uuid.UUID,
+	nextAttemptAt time.Time,
+) error {
+	f.retryScheduledCalls++
+	f.lastScheduledRetryAt = nextAttemptAt
+	return f.retryScheduledErr
+}
+
+func TestWebhookDeliveryProcessor_Process_RetryAfter(t *testing.T) {
+	processor, _, _, deliveries, sender, d :=
+		newWebhookProcessorFixture()
+
+	retryAfter := 30 * time.Second
+
+	sender.result = &webhook.HTTPResult{
+		ResponseStatus: intPointer(503),
+		RetryAfter:     &retryAfter,
+	}
+
+	err := processor.Process(context.Background(), d)
+	if err != nil {
+		t.Fatalf("process retryable HTTP failure: %v", err)
+	}
+
+	if deliveries.retryScheduledCalls != 1 {
+		t.Fatalf("expected 1 scheduled retry, got %d", deliveries.retryScheduledCalls)
+	}
+
+	expectedMinimum := time.Now().Add(29 * time.Second)
+	expectedMaximum := time.Now().Add(31 * time.Second)
+
+	if deliveries.lastScheduledRetryAt.Before(expectedMinimum) ||
+		deliveries.lastScheduledRetryAt.After(expectedMaximum) {
+		t.Errorf(
+			"expected retry around 30 seconds from now, got %v",
+			deliveries.lastScheduledRetryAt,
+		)
+	}
+
+	if deliveries.failedCalls != 0 {
+		t.Error("retryable response must not mark delivery as failed")
 	}
 }

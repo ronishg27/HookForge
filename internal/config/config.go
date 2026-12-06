@@ -25,6 +25,9 @@ type Config struct {
 	RecoveryBatchSize      int
 	RecoveryPollInterval   time.Duration
 	ShutdownGracePeriod    time.Duration
+	MaxDeliveryAttempts    int
+	RetryInitialDelay      time.Duration
+	RetryMaxDelay          time.Duration
 }
 
 func Load() (Config, error) {
@@ -42,6 +45,9 @@ func Load() (Config, error) {
 		RecoveryBatchSize:      100,
 		RecoveryPollInterval:   5 * time.Second,
 		ShutdownGracePeriod:    30 * time.Second,
+		MaxDeliveryAttempts:    8,
+		RetryInitialDelay:      5 * time.Second,
+		RetryMaxDelay:          time.Hour,
 	}
 
 	encryptionKey := strings.TrimSpace(os.Getenv("WEBHOOK_ENCRYPTION_KEY"))
@@ -100,6 +106,27 @@ func Load() (Config, error) {
 	if cfg.DeliveryHTTPTimeout, err = getDurationEnv(
 		"DELIVERY_HTTP_TIMEOUT",
 		cfg.DeliveryHTTPTimeout,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.MaxDeliveryAttempts, err = getIntEnv(
+		"MAX_DELIVERY_ATTEMPTS",
+		cfg.MaxDeliveryAttempts,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.RetryInitialDelay, err = getDurationEnv(
+		"RETRY_INITIAL_DELAY",
+		cfg.RetryInitialDelay,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.RetryMaxDelay, err = getDurationEnv(
+		"RETRY_MAX_DELAY",
+		cfg.RetryMaxDelay,
 	); err != nil {
 		return Config{}, err
 	}
@@ -231,6 +258,22 @@ func validate(cfg Config) error {
 
 	if cfg.ShutdownGracePeriod <= 0 {
 		return fmt.Errorf("SHUTDOWN_GRACE_PERIOD must be positive")
+	}
+
+	if cfg.MaxDeliveryAttempts <= 0 {
+		return fmt.Errorf("MAX_DELIVERY_ATTEMPTS must be greater than zero")
+	}
+
+	if cfg.RetryInitialDelay <= 0 {
+		return fmt.Errorf("RETRY_INITIAL_DELAY must be positive")
+	}
+
+	if cfg.RetryMaxDelay <= 0 {
+		return fmt.Errorf("RETRY_MAX_DELAY must be positive")
+	}
+
+	if cfg.RetryInitialDelay > cfg.RetryMaxDelay {
+		return fmt.Errorf("RETRY_INITIAL_DELAY must not exceed RETRY_MAX_DELAY")
 	}
 
 	return nil

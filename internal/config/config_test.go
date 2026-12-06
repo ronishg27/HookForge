@@ -31,6 +31,9 @@ func clearConfigEnv(t *testing.T) {
 		"RECOVERY_BATCH_SIZE",
 		"RECOVERY_POLL_INTERVAL",
 		"SHUTDOWN_GRACE_PERIOD",
+		"MAX_DELIVERY_ATTEMPTS",
+		"RETRY_INITIAL_DELAY",
+		"RETRY_MAX_DELAY",
 	}
 
 	for _, key := range keys {
@@ -94,6 +97,18 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ShutdownGracePeriod != 30*time.Second {
 		t.Errorf("expected shutdown grace period 30s, got %v", cfg.ShutdownGracePeriod)
 	}
+
+	if cfg.MaxDeliveryAttempts != 8 {
+		t.Errorf("expected 8 maximum delivery attempts, got %d", cfg.MaxDeliveryAttempts)
+	}
+
+	if cfg.RetryInitialDelay != 5*time.Second {
+		t.Errorf("expected initial retry delay 5s, got %v", cfg.RetryInitialDelay)
+	}
+
+	if cfg.RetryMaxDelay != time.Hour {
+		t.Errorf("expected maximum retry delay 1h, got %v", cfg.RetryMaxDelay)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -112,6 +127,9 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("RECOVERY_BATCH_SIZE", "50")
 	t.Setenv("RECOVERY_POLL_INTERVAL", "10s")
 	t.Setenv("SHUTDOWN_GRACE_PERIOD", "45s")
+	t.Setenv("MAX_DELIVERY_ATTEMPTS", "12")
+	t.Setenv("RETRY_INITIAL_DELAY", "3s")
+	t.Setenv("RETRY_MAX_DELAY", "30m")
 
 	cfg, err := Load()
 	if err != nil {
@@ -135,6 +153,18 @@ func TestLoadOverrides(t *testing.T) {
 
 	if cfg.ShutdownGracePeriod != 45*time.Second {
 		t.Errorf("expected shutdown grace period 45s, got %v", cfg.ShutdownGracePeriod)
+	}
+
+	if cfg.MaxDeliveryAttempts != 12 {
+		t.Errorf("expected 12 maximum attempts, got %d", cfg.MaxDeliveryAttempts)
+	}
+
+	if cfg.RetryInitialDelay != 3*time.Second {
+		t.Errorf("expected initial retry delay 3s, got %v", cfg.RetryInitialDelay)
+	}
+
+	if cfg.RetryMaxDelay != 30*time.Minute {
+		t.Errorf("expected maximum retry delay 30m, got %v", cfg.RetryMaxDelay)
 	}
 }
 
@@ -167,6 +197,12 @@ func TestLoadInvalidConfiguration(t *testing.T) {
 		{"invalid recovery interval", "RECOVERY_POLL_INTERVAL", "invalid"},
 		{"zero recovery interval", "RECOVERY_POLL_INTERVAL", "0s"},
 		{"zero shutdown grace period", "SHUTDOWN_GRACE_PERIOD", "0s"},
+		{"invalid maximum attempts", "MAX_DELIVERY_ATTEMPTS", "abc"},
+		{"zero maximum attempts", "MAX_DELIVERY_ATTEMPTS", "0"},
+		{"invalid initial retry delay", "RETRY_INITIAL_DELAY", "invalid"},
+		{"zero initial retry delay", "RETRY_INITIAL_DELAY", "0s"},
+		{"invalid maximum retry delay", "RETRY_MAX_DELAY", "invalid"},
+		{"zero maximum retry delay", "RETRY_MAX_DELAY", "0s"},
 	}
 
 	for _, tt := range tests {
@@ -227,5 +263,18 @@ func TestLoadMissingWebhookEncryptionKey(t *testing.T) {
 
 	if len(cfg.WebhookEncryptionKey) != 0 {
 		t.Error("expected encryption key to be empty when not configured")
+	}
+}
+
+func TestLoadRetryInitialDelayExceedsMaxDelay(t *testing.T) {
+	clearConfigEnv(t)
+	setRequiredDatabaseURL(t)
+
+	t.Setenv("RETRY_INITIAL_DELAY", "10m")
+	t.Setenv("RETRY_MAX_DELAY", "5m")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected error when initial retry delay exceeds maximum retry delay")
 	}
 }

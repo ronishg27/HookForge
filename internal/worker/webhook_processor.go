@@ -61,6 +61,13 @@ type DeliveryExecutionRepository interface {
 		leaseToken uuid.UUID,
 		completedAt time.Time,
 	) error
+
+	ScheduleRetry(
+		ctx context.Context,
+		deliveryID uuid.UUID,
+		leaseToken uuid.UUID,
+		nextAttemptAt time.Time,
+	) error
 }
 
 type WebhookSender interface {
@@ -71,10 +78,11 @@ type WebhookSender interface {
 }
 
 type WebhookDeliveryProcessor struct {
-	events     EventReader
-	endpoints  EndpointReader
-	deliveries DeliveryExecutionRepository
-	client     WebhookSender
+	events      EventReader
+	endpoints   EndpointReader
+	deliveries  DeliveryExecutionRepository
+	client      WebhookSender
+	retryPolicy RetryPolicy
 }
 
 func NewWebhookDeliveryProcessor(
@@ -82,6 +90,7 @@ func NewWebhookDeliveryProcessor(
 	endpoints EndpointReader,
 	deliveries DeliveryExecutionRepository,
 	client WebhookSender,
+	retryPolicy RetryPolicy,
 ) (*WebhookDeliveryProcessor, error) {
 	if events == nil {
 		return nil, fmt.Errorf("event repository is required")
@@ -99,11 +108,16 @@ func NewWebhookDeliveryProcessor(
 		return nil, fmt.Errorf("webhook client is required")
 	}
 
+	if _, ok := retryPolicy.NextAttemptAt(1, nil, time.Now()); !ok {
+		return nil, fmt.Errorf("valid retry policy is required")
+	}
+
 	return &WebhookDeliveryProcessor{
-		events:     events,
-		endpoints:  endpoints,
-		deliveries: deliveries,
-		client:     client,
+		events:      events,
+		endpoints:   endpoints,
+		deliveries:  deliveries,
+		client:      client,
+		retryPolicy: retryPolicy,
 	}, nil
 }
 
@@ -218,9 +232,10 @@ func (p *WebhookDeliveryProcessor) Process(
 		},
 	)
 
+	completedAt := time.Now()
 	// 6. Convert the HTTP result into our persistent attempt model.
 	attemptResult := delivery.AttemptResult{
-		CompletedAt: time.Now().UTC(),
+		CompletedAt: completedAt,
 	}
 
 	if httpResult != nil {
@@ -234,8 +249,9 @@ func (p *WebhookDeliveryProcessor) Process(
 		attemptResult.ErrorMessage = &message
 	}
 
-	if httpResult == nil && sendErr == nil {
-		message := "webhook client returned no result"
+	if sendErr == nil &&
+		(httpResult == nil || httpResult.ResponseStatus == nil) {
+		message := "webhook client returned no valid HTTP response"
 		attemptResult.ErrorMessage = &message
 	}
 
@@ -257,30 +273,80 @@ func (p *WebhookDeliveryProcessor) Process(
 		return fmt.Errorf("complete delivery attempt: %w", completeErr)
 	}
 
-	if sendErr != nil {
-		return fmt.Errorf("execute webhook: %w", sendErr)
+	var outcome webhook.DeliveryOutcome
+	var retryAfter *time.Duration
+
+	switch {
+	case sendErr != nil:
+		outcome = webhook.ClassifyTransportError(sendErr)
+
+	case httpResult == nil || httpResult.ResponseStatus == nil:
+		// An unexpected missing response is treated as retryable.
+		outcome = webhook.OutcomeRetryable
+
+	default:
+		outcome = webhook.ClassifyHTTPStatus(*httpResult.ResponseStatus)
+		retryAfter = httpResult.RetryAfter
 	}
 
-	if httpResult == nil || httpResult.ResponseStatus == nil {
-		return fmt.Errorf("webhook execution returned no HTTP response status")
-	}
+	switch outcome {
+	case webhook.OutcomeSucceeded:
+		if err := p.deliveries.MarkDelivered(
+			ctx,
+			d.ID,
+			*d.LeaseToken,
+			completedAt,
+		); err != nil {
+			return fmt.Errorf("mark delivery as delivered: %w", err)
+		}
 
-	// 8. Mark successful HTTP responses as delivered.
-	if webhook.ClassifyHTTPStatus(*httpResult.ResponseStatus) != webhook.OutcomeSucceeded {
-		return fmt.Errorf(
-			"webhook endpoint returned HTTP status %d",
-			*httpResult.ResponseStatus,
+		return nil
+
+	case webhook.OutcomePermanent:
+		if err := p.deliveries.MarkFailed(
+			ctx,
+			d.ID,
+			*d.LeaseToken,
+			completedAt,
+		); err != nil {
+			return fmt.Errorf("mark delivery as failed: %w", err)
+		}
+
+		return nil
+
+	case webhook.OutcomeRetryable:
+		nextAttemptAt, shouldRetry := p.retryPolicy.NextAttemptAt(
+			attempt.AttemptNumber,
+			retryAfter,
+			completedAt,
 		)
+
+		if !shouldRetry {
+			if err := p.deliveries.MarkFailed(
+				ctx,
+				d.ID,
+				*d.LeaseToken,
+				completedAt,
+			); err != nil {
+				return fmt.Errorf("mark exhausted delivery as failed: %w", err)
+			}
+
+			return nil
+		}
+
+		if err := p.deliveries.ScheduleRetry(
+			ctx,
+			d.ID,
+			*d.LeaseToken,
+			nextAttemptAt,
+		); err != nil {
+			return fmt.Errorf("schedule delivery retry: %w", err)
+		}
+
+		return nil
+
+	default:
+		return fmt.Errorf("unknown delivery outcome: %q", outcome)
 	}
 
-	if err := p.deliveries.MarkDelivered(
-		ctx,
-		d.ID,
-		*d.LeaseToken,
-		time.Now().UTC(),
-	); err != nil {
-		return fmt.Errorf("mark delivery as delivered: %w", err)
-	}
-
-	return nil
 }
