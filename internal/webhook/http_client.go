@@ -28,27 +28,9 @@ type Client struct {
 }
 
 func NewClient() *Client {
-	dialer := newSafeDialer()
-
-	transport := &http.Transport{
-		Proxy:       nil,
-		DialContext: dialer.DialContext,
-
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		},
-
-		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: deliveryHTTPTimeout,
-		ExpectContinueTimeout: time.Second,
-		IdleConnTimeout:       90 * time.Second,
-
-		MaxIdleConns:        100,
-		MaxIdleConnsPerHost: 5,
-		MaxConnsPerHost:     10,
-	}
-
-	return newClientWithTransport(transport)
+	// ignore error because the timeout is hardcoded to a valid value
+	client, _ := NewClientWithTimeout(deliveryHTTPTimeout)
+	return client
 }
 
 func newClientWithTransport(transport *http.Transport) *Client {
@@ -121,4 +103,43 @@ func (c *Client) Send(
 	}
 
 	return result, nil
+}
+
+func NewClientWithTimeout(timeout time.Duration) (*Client, error) {
+	if timeout <= 0 {
+		return nil, fmt.Errorf("timeout must be positive")
+	}
+
+	dialer := newSafeDialer()
+
+	transport := &http.Transport{
+		Proxy:       nil,
+		DialContext: dialer.DialContext,
+
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		},
+
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: timeout,
+		ExpectContinueTimeout: time.Second,
+		IdleConnTimeout:       90 * time.Second,
+
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 5,
+		MaxConnsPerHost:     10,
+	}
+
+	return &Client{
+		client: &http.Client{
+			Transport: transport,
+			Timeout:   timeout,
+			CheckRedirect: func(
+				req *http.Request,
+				via []*http.Request,
+			) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
 }

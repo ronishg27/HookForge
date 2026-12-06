@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,10 @@ func clearConfigEnv(t *testing.T) {
 		"DELIVERY_LEASE_DURATION",
 		"LEASE_RENEWAL_INTERVAL",
 		"DELIVERY_HTTP_TIMEOUT",
+		"WEBHOOK_ENCRYPTION_KEY",
+		"RECOVERY_BATCH_SIZE",
+		"RECOVERY_POLL_INTERVAL",
+		"SHUTDOWN_GRACE_PERIOD",
 	}
 
 	for _, key := range keys {
@@ -76,6 +82,18 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DeliveryHTTPTimeout != 10*time.Second {
 		t.Errorf("unexpected HTTP timeout: %v", cfg.DeliveryHTTPTimeout)
 	}
+
+	if cfg.RecoveryBatchSize != 100 {
+		t.Errorf("expected recovery batch size 100, got %d", cfg.RecoveryBatchSize)
+	}
+
+	if cfg.RecoveryPollInterval != 5*time.Second {
+		t.Errorf("expected recovery interval 5s, got %v", cfg.RecoveryPollInterval)
+	}
+
+	if cfg.ShutdownGracePeriod != 30*time.Second {
+		t.Errorf("expected shutdown grace period 30s, got %v", cfg.ShutdownGracePeriod)
+	}
 }
 
 func TestLoadOverrides(t *testing.T) {
@@ -91,6 +109,9 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("DELIVERY_LEASE_DURATION", "60s")
 	t.Setenv("LEASE_RENEWAL_INTERVAL", "15s")
 	t.Setenv("DELIVERY_HTTP_TIMEOUT", "8s")
+	t.Setenv("RECOVERY_BATCH_SIZE", "50")
+	t.Setenv("RECOVERY_POLL_INTERVAL", "10s")
+	t.Setenv("SHUTDOWN_GRACE_PERIOD", "45s")
 
 	cfg, err := Load()
 	if err != nil {
@@ -103,6 +124,17 @@ func TestLoadOverrides(t *testing.T) {
 
 	if cfg.DeliveryLeaseDuration != 60*time.Second {
 		t.Errorf("expected 60s lease duration, got %v", cfg.DeliveryLeaseDuration)
+	}
+	if cfg.RecoveryBatchSize != 50 {
+		t.Errorf("expected recovery batch size 50, got %d", cfg.RecoveryBatchSize)
+	}
+
+	if cfg.RecoveryPollInterval != 10*time.Second {
+		t.Errorf("expected recovery interval 10s, got %v", cfg.RecoveryPollInterval)
+	}
+
+	if cfg.ShutdownGracePeriod != 45*time.Second {
+		t.Errorf("expected shutdown grace period 45s, got %v", cfg.ShutdownGracePeriod)
 	}
 }
 
@@ -129,6 +161,12 @@ func TestLoadInvalidConfiguration(t *testing.T) {
 		{"invalid duration", "DELIVERY_HTTP_TIMEOUT", "invalid"},
 		{"zero HTTP timeout", "DELIVERY_HTTP_TIMEOUT", "0s"},
 		{"invalid environment", "APP_ENV", "staging"},
+		{"invalid encryption key encoding", "WEBHOOK_ENCRYPTION_KEY", "not-base64"},
+		{"incorrect encryption key length", "WEBHOOK_ENCRYPTION_KEY", "YQ=="},
+		{"zero recovery batch", "RECOVERY_BATCH_SIZE", "0"},
+		{"invalid recovery interval", "RECOVERY_POLL_INTERVAL", "invalid"},
+		{"zero recovery interval", "RECOVERY_POLL_INTERVAL", "0s"},
+		{"zero shutdown grace period", "SHUTDOWN_GRACE_PERIOD", "0s"},
 	}
 
 	for _, tt := range tests {
@@ -156,5 +194,38 @@ func TestLoadDoesNotExposeDatabaseURL(t *testing.T) {
 
 	if strings.Contains(err.Error(), "secret") {
 		t.Fatal("error message exposed database URL contents")
+	}
+}
+
+func TestLoadWebhookEncryptionKey(t *testing.T) {
+	clearConfigEnv(t)
+	setRequiredDatabaseURL(t)
+
+	masterKey := bytes.Repeat([]byte{0x42}, 32)
+	encodedKey := base64.StdEncoding.EncodeToString(masterKey)
+
+	t.Setenv("WEBHOOK_ENCRYPTION_KEY", encodedKey)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+
+	if !bytes.Equal(cfg.WebhookEncryptionKey, masterKey) {
+		t.Fatal("decoded encryption key does not match original")
+	}
+}
+
+func TestLoadMissingWebhookEncryptionKey(t *testing.T) {
+	clearConfigEnv(t)
+	setRequiredDatabaseURL(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned unexpected error: %v", err)
+	}
+
+	if len(cfg.WebhookEncryptionKey) != 0 {
+		t.Error("expected encryption key to be empty when not configured")
 	}
 }

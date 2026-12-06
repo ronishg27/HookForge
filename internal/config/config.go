@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -20,6 +21,10 @@ type Config struct {
 	DeliveryLeaseDuration  time.Duration
 	LeaseRenewalInterval   time.Duration
 	DeliveryHTTPTimeout    time.Duration
+	WebhookEncryptionKey   []byte
+	RecoveryBatchSize      int
+	RecoveryPollInterval   time.Duration
+	ShutdownGracePeriod    time.Duration
 }
 
 func Load() (Config, error) {
@@ -34,6 +39,24 @@ func Load() (Config, error) {
 		DeliveryLeaseDuration:  30 * time.Second,
 		LeaseRenewalInterval:   10 * time.Second,
 		DeliveryHTTPTimeout:    10 * time.Second,
+		RecoveryBatchSize:      100,
+		RecoveryPollInterval:   5 * time.Second,
+		ShutdownGracePeriod:    30 * time.Second,
+	}
+
+	encryptionKey := strings.TrimSpace(os.Getenv("WEBHOOK_ENCRYPTION_KEY"))
+
+	if encryptionKey != "" {
+		key, err := base64.StdEncoding.Strict().DecodeString(encryptionKey)
+		if err != nil {
+			return Config{}, fmt.Errorf("WEBHOOK_ENCRYPTION_KEY must be valid Base64")
+		}
+
+		if len(key) != 32 {
+			return Config{}, fmt.Errorf("WEBHOOK_ENCRYPTION_KEY must decode to exactly 32 bytes")
+		}
+
+		cfg.WebhookEncryptionKey = key
 	}
 
 	var err error
@@ -77,6 +100,27 @@ func Load() (Config, error) {
 	if cfg.DeliveryHTTPTimeout, err = getDurationEnv(
 		"DELIVERY_HTTP_TIMEOUT",
 		cfg.DeliveryHTTPTimeout,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.RecoveryBatchSize, err = getIntEnv(
+		"RECOVERY_BATCH_SIZE",
+		cfg.RecoveryBatchSize,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.RecoveryPollInterval, err = getDurationEnv(
+		"RECOVERY_POLL_INTERVAL",
+		cfg.RecoveryPollInterval,
+	); err != nil {
+		return Config{}, err
+	}
+
+	if cfg.ShutdownGracePeriod, err = getDurationEnv(
+		"SHUTDOWN_GRACE_PERIOD",
+		cfg.ShutdownGracePeriod,
 	); err != nil {
 		return Config{}, err
 	}
@@ -175,6 +219,18 @@ func validate(cfg Config) error {
 
 	if cfg.DeliveryHTTPTimeout <= 0 {
 		return fmt.Errorf("DELIVERY_HTTP_TIMEOUT must be positive")
+	}
+
+	if cfg.RecoveryBatchSize <= 0 {
+		return fmt.Errorf("RECOVERY_BATCH_SIZE must be greater than zero")
+	}
+
+	if cfg.RecoveryPollInterval <= 0 {
+		return fmt.Errorf("RECOVERY_POLL_INTERVAL must be positive")
+	}
+
+	if cfg.ShutdownGracePeriod <= 0 {
+		return fmt.Errorf("SHUTDOWN_GRACE_PERIOD must be positive")
 	}
 
 	return nil

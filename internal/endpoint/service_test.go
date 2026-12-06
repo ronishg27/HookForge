@@ -1,13 +1,69 @@
 package endpoint
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/ronishg27/HookForge/internal/secret"
 )
+
+type fakeSigningSecretManager struct {
+	secret              string
+	encrypted           []byte
+	generateErr         error
+	encryptErr          error
+	generateCalls       int
+	encryptCalls        int
+	encryptedInput      string
+	encryptedTenantID   uuid.UUID
+	encryptedEndpointID uuid.UUID
+	decryptErr          error
+}
+
+func (m *fakeSigningSecretManager) GenerateSecret() (string, error) {
+	m.generateCalls++
+
+	if m.generateErr != nil {
+		return "", m.generateErr
+	}
+
+	if m.secret == "" {
+		m.secret = "whsec_test-signing-secret"
+	}
+
+	return m.secret, nil
+}
+
+func (m *fakeSigningSecretManager) Encrypt(
+	plaintext string,
+	tenantID uuid.UUID,
+	endpointID uuid.UUID,
+) ([]byte, error) {
+
+	m.encryptCalls++
+
+	m.encryptedInput = plaintext
+	m.encryptedTenantID = tenantID
+	m.encryptedEndpointID = endpointID
+
+	if m.encryptErr != nil {
+		return nil, m.encryptErr
+	}
+
+	if m.encrypted == nil {
+		m.encrypted = []byte("encrypted-test-secret")
+	}
+
+	return append([]byte(nil), m.encrypted...), nil
+}
+
+func newTestEndpointService(repo Repository) *Service {
+	return NewService(repo, &fakeSigningSecretManager{})
+}
 
 func TestValidateEndpointURL(t *testing.T) {
 	tests := []struct {
@@ -255,7 +311,7 @@ func (f *fakeEndpointRepository) Deactivate(
 
 func TestService_GetByID(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -282,7 +338,7 @@ func TestService_GetByID(t *testing.T) {
 }
 
 func TestService_GetByID_InvalidTenantID(t *testing.T) {
-	service := NewService(newFakeEndpointRepository())
+	service := newTestEndpointService(newFakeEndpointRepository())
 
 	_, err := service.GetByID(
 		context.Background(),
@@ -296,7 +352,7 @@ func TestService_GetByID_InvalidTenantID(t *testing.T) {
 }
 
 func TestService_GetByID_InvalidEndpointID(t *testing.T) {
-	service := NewService(newFakeEndpointRepository())
+	service := newTestEndpointService(newFakeEndpointRepository())
 
 	_, err := service.GetByID(
 		context.Background(),
@@ -310,7 +366,7 @@ func TestService_GetByID_InvalidEndpointID(t *testing.T) {
 }
 
 func TestService_GetByID_NotFound(t *testing.T) {
-	service := NewService(newFakeEndpointRepository())
+	service := newTestEndpointService(newFakeEndpointRepository())
 
 	_, err := service.GetByID(
 		context.Background(),
@@ -325,7 +381,7 @@ func TestService_GetByID_NotFound(t *testing.T) {
 
 func TestService_List(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 
@@ -359,7 +415,7 @@ func TestService_List(t *testing.T) {
 }
 
 func TestService_List_InvalidTenantID(t *testing.T) {
-	service := NewService(newFakeEndpointRepository())
+	service := newTestEndpointService(newFakeEndpointRepository())
 
 	_, err := service.List(context.Background(), uuid.Nil)
 
@@ -370,7 +426,7 @@ func TestService_List_InvalidTenantID(t *testing.T) {
 
 func TestService_Update_URLOnly(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -404,7 +460,7 @@ func TestService_Update_URLOnly(t *testing.T) {
 
 func TestService_Update_DescriptionOnly(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -438,7 +494,7 @@ func TestService_Update_DescriptionOnly(t *testing.T) {
 
 func TestService_Update_BothFields(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -474,7 +530,7 @@ func TestService_Update_BothFields(t *testing.T) {
 
 func TestService_Update_NoFields(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	_, err := service.UpdateEndpoint(context.Background(), UpdateEndpointInput{
 		TenantID:   uuid.New(),
@@ -488,7 +544,7 @@ func TestService_Update_NoFields(t *testing.T) {
 
 func TestService_Update_InvalidURL(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -513,7 +569,7 @@ func TestService_Update_InvalidURL(t *testing.T) {
 
 func TestService_Update_DescriptionTooLong(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -557,7 +613,7 @@ func TestService_Update_InvalidIDs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := newFakeEndpointRepository()
-			service := NewService(repo)
+			service := newTestEndpointService(repo)
 
 			description := "Updated description"
 
@@ -576,7 +632,7 @@ func TestService_Update_InvalidIDs(t *testing.T) {
 
 func TestService_Update_NotFound(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	_, err := service.UpdateEndpoint(context.Background(), UpdateEndpointInput{
 		TenantID:    uuid.New(),
@@ -593,7 +649,7 @@ func TestService_Update_RepositoryError(t *testing.T) {
 	repo := newFakeEndpointRepository()
 	repo.updateErr = errors.New("database unavailable")
 
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -622,7 +678,7 @@ func stringPointer(value string) *string {
 
 func TestService_DeactivateEndpoint_Success(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -649,7 +705,7 @@ func TestService_DeactivateEndpoint_Success(t *testing.T) {
 
 func TestService_DeactivateEndpoint_InvalidTenantID(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	err := service.DeactivateEndpoint(
 		context.Background(),
@@ -664,7 +720,7 @@ func TestService_DeactivateEndpoint_InvalidTenantID(t *testing.T) {
 
 func TestService_DeactivateEndpoint_InvalidEndpointID(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	err := service.DeactivateEndpoint(
 		context.Background(),
@@ -679,7 +735,7 @@ func TestService_DeactivateEndpoint_InvalidEndpointID(t *testing.T) {
 
 func TestService_DeactivateEndpoint_NotFound(t *testing.T) {
 	repo := newFakeEndpointRepository()
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	err := service.DeactivateEndpoint(
 		context.Background(),
@@ -696,7 +752,7 @@ func TestService_DeactivateEndpoint_RepositoryError(t *testing.T) {
 	repo := newFakeEndpointRepository()
 	repo.deactivateErr = errors.New("database unavailable")
 
-	service := NewService(repo)
+	service := newTestEndpointService(repo)
 
 	tenantID := uuid.New()
 	endpoint := &WebhookEndpoint{
@@ -715,5 +771,479 @@ func TestService_DeactivateEndpoint_RepositoryError(t *testing.T) {
 
 	if !errors.Is(err, repo.deactivateErr) {
 		t.Errorf("DeactivateEndpoint() error = %v, want repository error", err)
+	}
+}
+
+func TestService_CreateEndpoint_GeneratesAndEncryptsSigningSecret(t *testing.T) {
+	tenantID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+	}
+
+	secretManager := &fakeSigningSecretManager{
+		secret:    "whsec_test-signing-secret",
+		encrypted: []byte("encrypted-test-secret"),
+	}
+
+	service := NewService(repo, secretManager)
+
+	result, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID:    tenantID,
+			URL:         "https://example.com/webhook",
+			Description: "Test endpoint",
+		},
+	)
+	if err != nil {
+		t.Fatalf("create endpoint: %v", err)
+	}
+
+	if result == nil || result.Endpoint == nil {
+		t.Fatal("expected endpoint creation result")
+	}
+
+	if result.SigningSecret != secretManager.secret {
+		t.Error("returned signing secret does not match generated secret")
+	}
+
+	if secretManager.generateCalls != 1 {
+		t.Errorf("expected 1 secret generation, got %d", secretManager.generateCalls)
+	}
+
+	if secretManager.encryptCalls != 1 {
+		t.Errorf("expected 1 encryption call, got %d", secretManager.encryptCalls)
+	}
+
+	if secretManager.encryptedInput != secretManager.secret {
+		t.Error("expected generated plaintext secret to be passed to encryption")
+	}
+
+	if secretManager.encryptedTenantID != tenantID {
+		t.Error("incorrect tenant ID passed to encryption")
+	}
+
+	if secretManager.encryptedEndpointID != result.Endpoint.ID {
+		t.Error("incorrect endpoint ID passed to encryption")
+	}
+
+	if !bytes.Equal(
+		result.Endpoint.SigningSecretEncrypted,
+		secretManager.encrypted,
+	) {
+		t.Error("endpoint does not contain the encrypted secret")
+	}
+
+	stored, exists := repo.endpoints[result.Endpoint.ID]
+	if !exists {
+		t.Fatal("expected endpoint to be persisted")
+	}
+
+	if !bytes.Equal(stored.SigningSecretEncrypted, secretManager.encrypted) {
+		t.Error("persisted endpoint contains incorrect encrypted secret")
+	}
+
+	if len(repo.endpoints) != 1 {
+		t.Errorf("expected 1 persisted endpoint, got %d", len(repo.endpoints))
+	}
+}
+
+func TestService_CreateEndpoint_SecretGenerationFailure(t *testing.T) {
+	generationErr := errors.New("secret generation failed")
+
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+	}
+
+	secretManager := &fakeSigningSecretManager{
+		generateErr: generationErr,
+	}
+
+	service := NewService(repo, secretManager)
+
+	result, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID: uuid.New(),
+			URL:      "https://example.com/webhook",
+		},
+	)
+
+	if !errors.Is(err, generationErr) {
+		t.Fatalf("expected generation error, got %v", err)
+	}
+
+	if result != nil {
+		t.Error("expected nil result")
+	}
+
+	if len(repo.endpoints) != 0 {
+		t.Error("endpoint should not be persisted")
+	}
+
+	if secretManager.encryptCalls != 0 {
+		t.Error("encryption should not run after generation failure")
+	}
+}
+
+func TestService_CreateEndpoint_EncryptionFailure(t *testing.T) {
+	encryptionErr := errors.New("encryption failed")
+
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+	}
+
+	secretManager := &fakeSigningSecretManager{
+		secret:     "whsec_test-signing-secret",
+		encryptErr: encryptionErr,
+	}
+
+	service := NewService(repo, secretManager)
+
+	result, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID: uuid.New(),
+			URL:      "https://example.com/webhook",
+		},
+	)
+
+	if !errors.Is(err, encryptionErr) {
+		t.Fatalf("expected encryption error, got %v", err)
+	}
+
+	if result != nil {
+		t.Error("expected nil result")
+	}
+
+	if len(repo.endpoints) != 0 {
+		t.Error("endpoint should not be persisted")
+	}
+
+	if secretManager.generateCalls != 1 {
+		t.Errorf("expected 1 generation call, got %d", secretManager.generateCalls)
+	}
+}
+
+func TestService_CreateEndpoint_RepositoryFailure(t *testing.T) {
+	repositoryErr := errors.New("database insert failed")
+
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+		createErr: repositoryErr,
+	}
+
+	secretManager := &fakeSigningSecretManager{
+		secret:    "whsec_test-signing-secret",
+		encrypted: []byte("encrypted-test-secret"),
+	}
+
+	service := NewService(repo, secretManager)
+
+	result, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID: uuid.New(),
+			URL:      "https://example.com/webhook",
+		},
+	)
+
+	if !errors.Is(err, repositoryErr) {
+		t.Fatalf("expected repository error, got %v", err)
+	}
+
+	if result != nil {
+		t.Error("expected nil result when persistence fails")
+	}
+
+	if len(repo.endpoints) != 0 {
+		t.Error("endpoint should not be persisted")
+	}
+}
+
+func TestService_CreateEndpoint_RealSecretManager(t *testing.T) {
+	tenantID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+	}
+
+	masterKey := make([]byte, 32)
+	for i := range masterKey {
+		masterKey[i] = 0x42
+	}
+
+	manager, err := secret.NewManager(masterKey)
+	if err != nil {
+		t.Fatalf("create secret manager: %v", err)
+	}
+
+	service := NewService(repo, manager)
+
+	result, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID: tenantID,
+			URL:      "https://example.com/webhook",
+		},
+	)
+	if err != nil {
+		t.Fatalf("create endpoint: %v", err)
+	}
+
+	if result.SigningSecret == "" {
+		t.Fatal("expected plaintext signing secret")
+	}
+
+	if result.Endpoint.SigningSecretEncrypted == nil {
+		t.Fatal("expected encrypted signing secret")
+	}
+
+	if string(result.Endpoint.SigningSecretEncrypted) == result.SigningSecret {
+		t.Fatal("plaintext secret must not be stored as ciphertext")
+	}
+
+	decrypted, err := manager.Decrypt(
+		result.Endpoint.SigningSecretEncrypted,
+		tenantID,
+		result.Endpoint.ID,
+	)
+	if err != nil {
+		t.Fatalf("decrypt persisted secret: %v", err)
+	}
+
+	if decrypted != result.SigningSecret {
+		t.Error("decrypted secret does not match returned signing secret")
+	}
+
+	stored := repo.endpoints[result.Endpoint.ID]
+	if stored == nil {
+		t.Fatal("endpoint was not persisted")
+	}
+
+	if stored.SigningSecretEncrypted == nil {
+		t.Fatal("persisted endpoint has no encrypted signing secret")
+	}
+}
+
+func TestService_CreateEndpoint_SecretManagerUnavailable(t *testing.T) {
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+	}
+
+	service := NewService(repo, nil)
+
+	result, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID: uuid.New(),
+			URL:      "https://example.com/webhook",
+		},
+	)
+
+	if !errors.Is(err, ErrSecretManagerUnavailable) {
+		t.Fatalf("expected ErrSecretManagerUnavailable, got %v", err)
+	}
+
+	if result != nil {
+		t.Error("expected nil result")
+	}
+
+	if len(repo.endpoints) != 0 {
+		t.Error("endpoint should not be persisted")
+	}
+}
+
+func (m *fakeSigningSecretManager) Decrypt(
+	ciphertext []byte,
+	tenantID uuid.UUID,
+	endpointID uuid.UUID,
+) (string, error) {
+	if m.decryptErr != nil {
+		return "", m.decryptErr
+	}
+
+	return m.encryptedInput, nil
+}
+
+func TestService_GetSigningSecret(t *testing.T) {
+	tenantID := uuid.New()
+	endpointID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: map[uuid.UUID]*WebhookEndpoint{
+			endpointID: {
+				ID:                     endpointID,
+				TenantID:               tenantID,
+				SigningSecretEncrypted: []byte("encrypted-test-secret"),
+			},
+		},
+	}
+
+	secretManager := &fakeSigningSecretManager{
+		encryptedInput: "whsec_test-signing-secret",
+	}
+
+	service := NewService(repo, secretManager)
+
+	got, err := service.GetSigningSecret(
+		context.Background(),
+		tenantID,
+		endpointID,
+	)
+	if err != nil {
+		t.Fatalf("get signing secret: %v", err)
+	}
+
+	if got != secretManager.encryptedInput {
+		t.Errorf("expected signing secret %q, got %q",
+			secretManager.encryptedInput, got)
+	}
+}
+
+func TestService_GetSigningSecret_WrongTenant(t *testing.T) {
+	tenantID := uuid.New()
+	endpointID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: map[uuid.UUID]*WebhookEndpoint{
+			endpointID: {
+				ID:       endpointID,
+				TenantID: tenantID,
+			},
+		},
+	}
+
+	service := NewService(repo, &fakeSigningSecretManager{})
+
+	_, err := service.GetSigningSecret(
+		context.Background(),
+		uuid.New(),
+		endpointID,
+	)
+
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestService_GetSigningSecret_DecryptionFailure(t *testing.T) {
+	tenantID := uuid.New()
+	endpointID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: map[uuid.UUID]*WebhookEndpoint{
+			endpointID: {
+				ID:                     endpointID,
+				TenantID:               tenantID,
+				SigningSecretEncrypted: []byte("encrypted-test-secret"),
+			},
+		},
+	}
+
+	decryptionErr := errors.New("decryption failed")
+
+	secretManager := &fakeSigningSecretManager{
+		decryptErr: decryptionErr,
+	}
+
+	service := NewService(repo, secretManager)
+
+	_, err := service.GetSigningSecret(
+		context.Background(),
+		tenantID,
+		endpointID,
+	)
+
+	if !errors.Is(err, decryptionErr) {
+		t.Fatalf("expected decryption error, got %v", err)
+	}
+}
+
+func TestService_GetSigningSecret_EmptyEncryptedSecret(t *testing.T) {
+	tenantID := uuid.New()
+	endpointID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: map[uuid.UUID]*WebhookEndpoint{
+			endpointID: {
+				ID:       endpointID,
+				TenantID: tenantID,
+			},
+		},
+	}
+
+	service := NewService(repo, &fakeSigningSecretManager{})
+
+	_, err := service.GetSigningSecret(
+		context.Background(),
+		tenantID,
+		endpointID,
+	)
+
+	if err == nil {
+		t.Fatal("expected error for missing encrypted secret")
+	}
+}
+
+func TestService_CreateAndRetrieveSigningSecret(t *testing.T) {
+	tenantID := uuid.New()
+
+	repo := &fakeEndpointRepository{
+		endpoints: make(map[uuid.UUID]*WebhookEndpoint),
+	}
+
+	masterKey := make([]byte, 32)
+	for i := range masterKey {
+		masterKey[i] = 0x42
+	}
+
+	manager, err := secret.NewManager(masterKey)
+	if err != nil {
+		t.Fatalf("create secret manager: %v", err)
+	}
+
+	service := NewService(repo, manager)
+
+	// Create endpoint and generate its signing secret.
+	created, err := service.CreateEndpoint(
+		context.Background(),
+		CreateEndpointInput{
+			TenantID:    tenantID,
+			URL:         "https://example.com/webhook",
+			Description: "Secret lifecycle test",
+		},
+	)
+	if err != nil {
+		t.Fatalf("create endpoint: %v", err)
+	}
+
+	// Verify encrypted secret was persisted.
+	stored := repo.endpoints[created.Endpoint.ID]
+	if stored == nil {
+		t.Fatal("endpoint was not persisted")
+	}
+
+	if len(stored.SigningSecretEncrypted) == 0 {
+		t.Fatal("expected encrypted signing secret")
+	}
+
+	if string(stored.SigningSecretEncrypted) == created.SigningSecret {
+		t.Fatal("plaintext signing secret must not be stored")
+	}
+
+	// Retrieve the plaintext secret through the service.
+	retrieved, err := service.GetSigningSecret(
+		context.Background(),
+		tenantID,
+		created.Endpoint.ID,
+	)
+	if err != nil {
+		t.Fatalf("retrieve signing secret: %v", err)
+	}
+
+	if retrieved != created.SigningSecret {
+		t.Error("retrieved signing secret does not match the original")
 	}
 }

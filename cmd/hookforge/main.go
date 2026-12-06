@@ -10,8 +10,8 @@ import (
 	"syscall"
 
 	"github.com/joho/godotenv"
+	"github.com/ronishg27/HookForge/internal/app"
 	"github.com/ronishg27/HookForge/internal/config"
-	"github.com/ronishg27/HookForge/internal/database"
 )
 
 func main() {
@@ -35,34 +35,33 @@ func run() error {
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
-	pool, err := database.NewPool(context.Background(), cfg.DatabaseURL)
-	if err != nil {
-		return fmt.Errorf("initialize database: %w", err)
-	}
-
-	defer pool.Close()
-
-	logger.Info(
-		"starting HookForge",
-		"environment", cfg.AppEnv,
-		"port", cfg.AppPort,
-		"worker_count", cfg.WorkerCount,
-	)
-
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
 		syscall.SIGTERM,
 	)
-
 	defer stop()
 
-	<-ctx.Done()
+	application, err := app.New(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("initialize Hookforge: %w", err)
+	}
+	defer application.Close()
 
-	logger.Info("shutdown signal received")
-	logger.Info("HookForge stopped")
+	logger.Info(
+		"starting Hookforge",
+		"environment", cfg.AppEnv,
+		"port", cfg.AppPort,
+		"worker_count", cfg.WorkerCount,
+	)
 
+	if err := application.Run(ctx); err != nil {
+		return fmt.Errorf("run Hookforge: %w", err)
+	}
+
+	logger.Info("Hookforge exited gracefully")
 	return nil
+
 }
 
 func newLogger(level string) *slog.Logger {

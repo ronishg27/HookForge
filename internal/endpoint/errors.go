@@ -8,4 +8,6 @@ var (
 
 	ErrSubscriptionNotFound = errors.New("subscription not found")
 	ErrSubscriptionExists   = errors.New("subscription already exists")
+
+	ErrSecretManagerUnavailable = errors.New("endpoint secret manager unavailable")
 )
