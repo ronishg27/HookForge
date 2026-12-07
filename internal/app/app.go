@@ -3,25 +3,34 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/ronishg27/HookForge/internal/apikey"
 	"github.com/ronishg27/HookForge/internal/config"
 	"github.com/ronishg27/HookForge/internal/database"
 	"github.com/ronishg27/HookForge/internal/delivery"
 	"github.com/ronishg27/HookForge/internal/endpoint"
 	"github.com/ronishg27/HookForge/internal/event"
+	"github.com/ronishg27/HookForge/internal/ingestion"
 	"github.com/ronishg27/HookForge/internal/secret"
+	httptransport "github.com/ronishg27/HookForge/internal/transport/http"
 	"github.com/ronishg27/HookForge/internal/webhook"
 	"github.com/ronishg27/HookForge/internal/worker"
+	"golang.org/x/sync/errgroup"
 )
 
 type App struct {
-	db              *pgxpool.Pool
-	runtime         *worker.Runtime
-	endpointService *endpoint.Service
-	eventRepo       event.Repository
-	deliveryRepo    delivery.Repository
-	processor       worker.DeliveryProcessor
+	db                  *pgxpool.Pool
+	runtime             *worker.Runtime
+	endpointService     *endpoint.Service
+	eventRepo           event.Repository
+	deliveryRepo        delivery.Repository
+	processor           worker.DeliveryProcessor
+	apiKeyService       *apikey.Service
+	ingestionService    *ingestion.Service
+	httpServer          *httptransport.Server
+	shutdownGracePeriod time.Duration
 }
 
 func New(
@@ -52,6 +61,18 @@ func New(
 	eventRepo := event.NewPostgresRepository(pool)
 	deliveryRepo := delivery.NewPostgresRepository(pool)
 
+	apiKeyRepo := apikey.NewPostgresRepository(pool)
+	apiKeyService := apikey.NewService(apiKeyRepo)
+
+	ingestionUow := ingestion.NewPostgresUnitOfWork(pool)
+	ingestionService := ingestion.NewService(ingestionUow)
+
+	router := httptransport.NewRouter(pool)
+	httpServer, err := httptransport.NewServer(cfg.AppPort, router)
+	if err != nil {
+		return nil, fmt.Errorf("initialize http server: %w", err)
+	}
+
 	webhookClient, err := webhook.NewClientWithTimeout(cfg.DeliveryHTTPTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("initialize webhook client: %w", err)
@@ -62,6 +83,10 @@ func New(
 		cfg.RetryInitialDelay,
 		cfg.RetryMaxDelay,
 	)
+
+	if err != nil {
+		return nil, fmt.Errorf("initialize retry policy: %w", err)
+	}
 
 	processor, err := worker.NewWebhookDeliveryProcessor(
 		eventRepo,
@@ -94,18 +119,34 @@ func New(
 
 	keepPool = true
 	return &App{
-		db:              pool,
-		endpointService: endpointService,
-		eventRepo:       eventRepo,
-		deliveryRepo:    deliveryRepo,
-		processor:       processor,
-		runtime:         runtime,
+		db:                  pool,
+		endpointService:     endpointService,
+		eventRepo:           eventRepo,
+		deliveryRepo:        deliveryRepo,
+		processor:           processor,
+		runtime:             runtime,
+		apiKeyService:       apiKeyService,
+		ingestionService:    ingestionService,
+		httpServer:          httpServer,
+		shutdownGracePeriod: cfg.ShutdownGracePeriod,
 	}, nil
 
 }
 
+// if either server or runtime fails, both are shutdown graccefully
+
 func (a *App) Run(ctx context.Context) error {
-	return a.runtime.Run(ctx)
+	group, ctx := errgroup.WithContext(ctx)
+
+	group.Go(func() error {
+		return a.httpServer.Run(ctx, a.shutdownGracePeriod)
+	})
+
+	group.Go(func() error {
+		return a.runtime.Run(ctx)
+	})
+
+	return group.Wait()
 }
 
 func (a *App) Close() {

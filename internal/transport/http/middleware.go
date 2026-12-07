@@ -1,0 +1,96 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/ronishg27/HookForge/internal/apikey"
+)
+
+const authenticatedAPIKeyContextKey = "authenticated_api_key"
+
+type APIKeyAuthenticator interface {
+	Validate(ctx context.Context, rawKey string) (*apikey.APIKey, error)
+}
+
+type APIKeyLastUsedUpdater interface {
+	UpdateLastUsed(ctx context.Context, keyID uuid.UUID) error
+}
+
+type AuthenticatedIdentity struct {
+	APIKeyID uuid.UUID
+	TenantID uuid.UUID
+}
+
+func APIKeyAuth(
+	authenticator APIKeyAuthenticator,
+	lastUsedUpdater APIKeyLastUsedUpdater,
+) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		header := c.GetHeader("Authorization")
+		parts := strings.Fields(header)
+
+		if len(parts) != 2 ||
+			!strings.EqualFold(parts[0], "Bearer") ||
+			parts[1] == "" {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": "missing or invalid authorization credentials",
+			})
+			return
+		}
+
+		apiKey, err := authenticator.Validate(c.Request.Context(), parts[1])
+		if err != nil {
+			if errors.Is(err, apikey.ErrInvalidKey) {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+					"error": "invalid API key",
+				})
+			}
+
+			c.AbortWithStatusJSON(
+				http.StatusInternalServerError,
+				gin.H{
+					"error": "authentication failed",
+				},
+			)
+			return
+		}
+
+		if apiKey == nil || apiKey.ID == uuid.Nil || apiKey.TenantID == uuid.Nil {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": "invalid api key",
+			})
+			return
+		}
+
+		if err := lastUsedUpdater.UpdateLastUsed(
+			c.Request.Context(),
+			apiKey.ID,
+		); err != nil {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"error": "authentication failed",
+			})
+			return
+		}
+
+		c.Set(authenticatedAPIKeyContextKey, AuthenticatedIdentity{
+			APIKeyID: apiKey.ID,
+			TenantID: apiKey.TenantID,
+		})
+		c.Next()
+	}
+}
+
+func AuthenticatedAPIKey(c *gin.Context) (AuthenticatedIdentity, bool) {
+	value, exists := c.Get(authenticatedAPIKeyContextKey)
+	if !exists {
+		return AuthenticatedIdentity{}, false
+	}
+	apiKey, ok := value.(AuthenticatedIdentity)
+
+	return apiKey, ok
+}
