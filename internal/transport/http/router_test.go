@@ -18,7 +18,7 @@ func (f *fakeDatabaseHealthChecker) Ping(ctx context.Context) error {
 }
 
 func TestRouter_Health(t *testing.T) {
-	router := NewRouter(nil)
+	router := NewRouter(RouterDependencies{})
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 	rec := httptest.NewRecorder()
@@ -55,7 +55,9 @@ func TestRouter_Ready(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			router := NewRouter(tt.db)
+			router := NewRouter(RouterDependencies{
+				Database: tt.db,
+			})
 
 			req := httptest.NewRequest(http.MethodGet, "/ready", nil)
 			rec := httptest.NewRecorder()

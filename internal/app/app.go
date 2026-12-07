@@ -67,7 +67,12 @@ func New(
 	ingestionUow := ingestion.NewPostgresUnitOfWork(pool)
 	ingestionService := ingestion.NewService(ingestionUow)
 
-	router := httptransport.NewRouter(pool)
+	router := httptransport.NewRouter(httptransport.RouterDependencies{
+		Database:              pool,
+		APIKeyAuthenticator:   apiKeyService,
+		LastUsedUpdater:       apiKeyService,
+		EventIngestionService: ingestionService,
+	})
 	httpServer, err := httptransport.NewServer(cfg.AppPort, router)
 	if err != nil {
 		return nil, fmt.Errorf("initialize http server: %w", err)

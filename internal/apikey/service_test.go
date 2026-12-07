@@ -78,14 +78,11 @@ func (f *fakeRepository) UpdateLastUsed(
 	return nil
 }
 
-
-
 func TestService_CreateKey_Success(t *testing.T) {
 	repo := &fakeRepository{}
 	service := NewService(repo)
 
 	tenantID := uuid.New()
-	
 
 	issued, err := service.CreateKey(context.Background(), tenantID, "  Development Key  ")
 	if err != nil {

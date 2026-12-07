@@ -11,7 +11,14 @@ type DatabaseHealthChecker interface {
 	Ping(ctx context.Context) error
 }
 
-func NewRouter(db DatabaseHealthChecker) *gin.Engine {
+type RouterDependencies struct {
+	Database              DatabaseHealthChecker
+	APIKeyAuthenticator   APIKeyAuthenticator
+	LastUsedUpdater       APIKeyLastUsedUpdater
+	EventIngestionService EventIngestionService
+}
+
+func NewRouter(deps RouterDependencies) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
 
@@ -22,12 +29,12 @@ func NewRouter(db DatabaseHealthChecker) *gin.Engine {
 	})
 
 	router.GET("/ready", func(c *gin.Context) {
-		if db == nil {
+		if deps.Database == nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not ready"})
 			return
 		}
 
-		if err := db.Ping(c.Request.Context()); err != nil {
+		if err := deps.Database.Ping(c.Request.Context()); err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{
 				"status": "not ready",
 			})
@@ -37,7 +44,16 @@ func NewRouter(db DatabaseHealthChecker) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{
 			"status": "ready",
 		})
-
 	})
+
+	eventHandler := NewEventHandler(deps.EventIngestionService)
+	api := router.Group("/api/v1")
+	api.Use(APIKeyAuth(
+		deps.APIKeyAuthenticator,
+		deps.LastUsedUpdater,
+	))
+
+	api.POST("/events", eventHandler.IngestEvent)
+
 	return router
 }

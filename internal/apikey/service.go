@@ -127,3 +127,18 @@ func (s *Service) Revoke(
 	}
 	return nil
 }
+
+func (s *Service) UpdateLastUsed(
+	ctx context.Context,
+	keyID uuid.UUID,
+) error {
+	if keyID == uuid.Nil {
+		return fmt.Errorf("%w: key ID is required", ErrInvalidInput)
+	}
+
+	if err := s.repo.UpdateLastUsed(ctx, keyID); err != nil {
+		return fmt.Errorf("update API key last used : %w", err)
+	}
+
+	return nil
+}
