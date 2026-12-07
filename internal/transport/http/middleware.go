@@ -49,6 +49,7 @@ func APIKeyAuth(
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 					"error": "invalid API key",
 				})
+				return
 			}
 
 			c.AbortWithStatusJSON(
