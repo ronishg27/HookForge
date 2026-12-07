@@ -42,28 +42,7 @@ func (s *Service) CreateKey(
 		return nil, fmt.Errorf("%w: key name must not exceed 100 characters", ErrInvalidInput)
 	}
 
-	rawKey, err := generateRawKey()
-
-	if err != nil {
-		return nil, fmt.Errorf("generate API key: %w", err)
-	}
-
-	key := &APIKey{
-		ID:        uuid.New(),
-		TenantID:  tenantID,
-		Name:      name,
-		KeyPrefix: extractKeyPrefix(rawKey),
-		KeyHash:   hashKey(rawKey),
-	}
-
-	if err := s.repo.Create(ctx, key); err != nil {
-		return nil, fmt.Errorf("persist API key: %w", err)
-	}
-
-	return &IssuedKey{
-		APIKey: *key,
-		RawKey: rawKey,
-	}, nil
+	return s.createKey(ctx, tenantID, name)
 }
 
 func (s *Service) Validate(
@@ -141,4 +120,33 @@ func (s *Service) UpdateLastUsed(
 	}
 
 	return nil
+}
+
+func (s *Service) createKey(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	name string,
+) (*IssuedKey, error) {
+
+	rawKey, err := generateRawKey()
+	if err != nil {
+		return nil, fmt.Errorf("generate API key: %w", err)
+	}
+
+	key := &APIKey{
+		ID:        uuid.New(),
+		TenantID:  tenantID,
+		Name:      name,
+		KeyPrefix: extractKeyPrefix(rawKey),
+		KeyHash:   hashKey(rawKey),
+	}
+
+	if err := s.repo.Create(ctx, key); err != nil {
+		return nil, fmt.Errorf("persist API key: %w", err)
+	}
+
+	return &IssuedKey{
+		APIKey: *key,
+		RawKey: rawKey,
+	}, nil
 }
