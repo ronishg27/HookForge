@@ -74,3 +74,47 @@ func TestRouter_Ready(t *testing.T) {
 		})
 	}
 }
+
+func TestRouter_APIKeyRoutes_RequireAuthentication(t *testing.T) {
+	router := NewRouter(RouterDependencies{})
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{
+			name:   "create API key",
+			method: http.MethodPost,
+			path:   "/api/v1/api-keys",
+		},
+		{
+			name:   "list API keys",
+			method: http.MethodGet,
+			path:   "/api/v1/api-keys",
+		},
+		{
+			name:   "revoke API key",
+			method: http.MethodDelete,
+			path:   "/api/v1/api-keys/" + "00000000-0000-0000-0000-000000000001",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf(
+					"expected status %d, got %d; body: %s",
+					http.StatusUnauthorized,
+					rec.Code,
+					rec.Body.String(),
+				)
+			}
+		})
+	}
+}

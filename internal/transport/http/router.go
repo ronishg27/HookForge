@@ -12,10 +12,11 @@ type DatabaseHealthChecker interface {
 }
 
 type RouterDependencies struct {
-	Database              DatabaseHealthChecker
-	APIKeyAuthenticator   APIKeyAuthenticator
-	LastUsedUpdater       APIKeyLastUsedUpdater
-	EventIngestionService EventIngestionService
+	Database                DatabaseHealthChecker
+	APIKeyAuthenticator     APIKeyAuthenticator
+	LastUsedUpdater         APIKeyLastUsedUpdater
+	EventIngestionService   EventIngestionService
+	APIKeyManagementService APIKeyManagementService
 }
 
 func NewRouter(deps RouterDependencies) *gin.Engine {
@@ -47,6 +48,8 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 	})
 
 	eventHandler := NewEventHandler(deps.EventIngestionService)
+	apiKeyHandler := NewAPIKeyHandler(deps.APIKeyManagementService)
+
 	api := router.Group("/api/v1")
 	api.Use(APIKeyAuth(
 		deps.APIKeyAuthenticator,
@@ -54,6 +57,10 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 	))
 
 	api.POST("/events", eventHandler.IngestEvent)
+
+	api.POST("/api-keys", apiKeyHandler.Create)
+	api.GET("/api-keys", apiKeyHandler.List)
+	api.DELETE("/api-keys/:id", apiKeyHandler.Revoke)
 
 	return router
 }

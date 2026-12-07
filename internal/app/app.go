@@ -68,10 +68,11 @@ func New(
 	ingestionService := ingestion.NewService(ingestionUow)
 
 	router := httptransport.NewRouter(httptransport.RouterDependencies{
-		Database:              pool,
-		APIKeyAuthenticator:   apiKeyService,
-		LastUsedUpdater:       apiKeyService,
-		EventIngestionService: ingestionService,
+		Database:                pool,
+		APIKeyAuthenticator:     apiKeyService,
+		LastUsedUpdater:         apiKeyService,
+		APIKeyManagementService: apiKeyService,
+		EventIngestionService:   ingestionService,
 	})
 	httpServer, err := httptransport.NewServer(cfg.AppPort, router)
 	if err != nil {
