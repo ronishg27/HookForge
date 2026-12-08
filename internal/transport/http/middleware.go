@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -96,4 +97,25 @@ func AuthenticatedAPIKey(c *gin.Context) (AuthenticatedIdentity, bool) {
 	apiKey, ok := value.(AuthenticatedIdentity)
 
 	return apiKey, ok
+}
+
+func RequirePermission(permission apikey.Permission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		identity, ok := AuthenticatedAPIKey(c)
+		if !ok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"error": "unauthorized",
+			})
+			return
+		}
+
+		if slices.Contains(identity.Permissions, permission) {
+			c.Next()
+			return
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+			"error": "insufficient permissions",
+		})
+
+	}
 }

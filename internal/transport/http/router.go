@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ronishg27/HookForge/internal/apikey"
 )
 
 type DatabaseHealthChecker interface {
@@ -56,11 +57,11 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 		deps.LastUsedUpdater,
 	))
 
-	api.POST("/events", eventHandler.IngestEvent)
+	api.POST("/events", RequirePermission(apikey.PermissionEventsWrite), eventHandler.IngestEvent)
 
-	api.POST("/api-keys", apiKeyHandler.Create)
-	api.GET("/api-keys", apiKeyHandler.List)
-	api.DELETE("/api-keys/:id", apiKeyHandler.Revoke)
+	api.POST("/api-keys", RequirePermission(apikey.PermissionAPIKeysWrite), apiKeyHandler.Create)
+	api.GET("/api-keys", RequirePermission(apikey.PermissionAPIKeysRead), apiKeyHandler.List)
+	api.DELETE("/api-keys/:id", RequirePermission(apikey.PermissionAPIKeysWrite), apiKeyHandler.Revoke)
 
 	return router
 }

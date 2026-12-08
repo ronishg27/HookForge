@@ -5,8 +5,8 @@ type Permission string
 const (
 	PermissionEventsWrite Permission = "events:write"
 
-	PermissionAPIKeysRead  Permission = "apikeys:read"
-	PermissionAPIKeysWrite Permission = "apikeys:write"
+	PermissionAPIKeysRead  Permission = "api_keys:read"
+	PermissionAPIKeysWrite Permission = "api_keys:write"
 )
 
 var supportedPermissions = map[Permission]struct{}{

@@ -6,6 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/ronishg27/HookForge/internal/apikey"
 )
 
 type fakeDatabaseHealthChecker struct {
@@ -116,5 +120,173 @@ func TestRouter_APIKeyRoutes_RequireAuthentication(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestRouter_APIKeyRoutes_RequirePermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:          uuid.New(),
+			TenantID:    uuid.New(),
+			Permissions: []apikey.Permission{},
+		},
+	}
+
+	router := NewRouter(RouterDependencies{
+		APIKeyAuthenticator: authenticator,
+		LastUsedUpdater:     &fakeLastUsedUpdater{},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/api-keys", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d; body: %s",
+			http.StatusForbidden,
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+
+}
+
+func TestRouter_APIKeyRoutes_Authorized(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:       uuid.New(),
+			TenantID: uuid.New(),
+			Permissions: []apikey.Permission{
+				apikey.PermissionAPIKeysRead,
+			},
+		},
+	}
+
+	apiKeyService := &fakeAPIKeyManagementService{
+		keys: []apikey.APIKey{},
+	}
+
+	router := NewRouter(RouterDependencies{
+		APIKeyAuthenticator:     authenticator,
+		LastUsedUpdater:         &fakeLastUsedUpdater{},
+		APIKeyManagementService: apiKeyService,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/api-keys", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+
+	if apiKeyService.tenantID != authenticator.apiKey.TenantID {
+		t.Error("expected List to be called with authenticated tenant ID")
+	}
+}
+
+func TestRouter_EventsRoute_RequiresPermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:          uuid.New(),
+			TenantID:    uuid.New(),
+			Permissions: []apikey.Permission{},
+		},
+	}
+
+	router := NewRouter(RouterDependencies{
+		APIKeyAuthenticator: authenticator,
+		LastUsedUpdater:     &fakeLastUsedUpdater{},
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/events", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d; body: %s",
+			http.StatusForbidden,
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+}
+
+func TestRouter_CreateAPIKeyRoute_RequiresPermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:          uuid.New(),
+			TenantID:    uuid.New(),
+			Permissions: []apikey.Permission{},
+		},
+	}
+
+	router := NewRouter(RouterDependencies{
+		APIKeyAuthenticator: authenticator,
+		LastUsedUpdater:     &fakeLastUsedUpdater{},
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/api-keys", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d; body: %s",
+			http.StatusForbidden,
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+}
+
+func TestRouter_RevokeAPIKeyRoute_RequiresPermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:          uuid.New(),
+			TenantID:    uuid.New(),
+			Permissions: []apikey.Permission{},
+		},
+	}
+
+	router := NewRouter(RouterDependencies{
+		APIKeyAuthenticator: authenticator,
+		LastUsedUpdater:     &fakeLastUsedUpdater{},
+	})
+
+	req := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/api-keys/"+uuid.NewString(),
+		nil,
+	)
+	req.Header.Set("Authorization", "Bearer test-key")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf(
+			"expected status %d, got %d; body: %s",
+			http.StatusForbidden,
+			rec.Code,
+			rec.Body.String(),
+		)
 	}
 }
