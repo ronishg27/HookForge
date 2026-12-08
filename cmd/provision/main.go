@@ -1,7 +1,8 @@
 package main
 
 //usage:
-// go run ./cmd/provision -tenant "HookForge" -key "Initial Admin Key" -permissions "events:write,api_keys:read,api_keys:write"
+// go run ./cmd/provision -tenant "HookForge" -key "Initial Admin Key"
+// go run ./cmd/provision -tenant "HookForge" -key "Initial Admin Key" -permissions "events:write,api_keys:read,api_keys:write,endpoints:read,endpoints:write,subscriptions:read,subscriptions:write"
 
 import (
 	"context"
@@ -46,19 +47,24 @@ func run() error {
 		return fmt.Errorf("API key name cannot be empty")
 	}
 
-	rawPermissions := strings.Split(*permissionsFlag, ",")
-	permissions := make([]apikey.Permission, 0, len(rawPermissions))
+	var permissions []apikey.Permission
+	if strings.TrimSpace(*permissionsFlag) == "" {
+		permissions = apikey.AllPermissions()
+	} else {
+		rawPermissions := strings.Split(*permissionsFlag, ",")
+		permissions = make([]apikey.Permission, 0, len(rawPermissions))
 
-	for _, raw := range rawPermissions {
-		permission := strings.TrimSpace(raw)
-		if permission == "" {
-			return fmt.Errorf("permission cannot be empty")
+		for _, raw := range rawPermissions {
+			permission := strings.TrimSpace(raw)
+			if permission == "" {
+				return fmt.Errorf("permission cannot be empty")
+			}
+			permissions = append(permissions, apikey.Permission(permission))
 		}
-		permissions = append(permissions, apikey.Permission(permission))
-	}
 
-	if err := apikey.ValidatePermissions(permissions); err != nil {
-		return fmt.Errorf("invalid initial permissions: %w", err)
+		if err := apikey.ValidatePermissions(permissions); err != nil {
+			return fmt.Errorf("invalid initial permissions: %w", err)
+		}
 	}
 
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {

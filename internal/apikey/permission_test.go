@@ -13,6 +13,15 @@ func TestValidatePermissions(t *testing.T) {
 			permissions: []Permission{PermissionEventsWrite, PermissionAPIKeysRead},
 		},
 		{
+			name: "valid endpoint and subscription permissions",
+			permissions: []Permission{
+				PermissionEndpointsRead,
+				PermissionEndpointsWrite,
+				PermissionSubscriptionsRead,
+				PermissionSubscriptionsWrite,
+			},
+		},
+		{
 			name: "empty permissions",
 		},
 		{

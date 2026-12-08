@@ -7,12 +7,24 @@ const (
 
 	PermissionAPIKeysRead  Permission = "api_keys:read"
 	PermissionAPIKeysWrite Permission = "api_keys:write"
+
+	PermissionEndpointsRead  Permission = "endpoints:read"
+	PermissionEndpointsWrite Permission = "endpoints:write"
+
+	PermissionSubscriptionsRead  Permission = "subscriptions:read"
+	PermissionSubscriptionsWrite Permission = "subscriptions:write"
 )
 
 var supportedPermissions = map[Permission]struct{}{
 	PermissionEventsWrite:  {},
 	PermissionAPIKeysRead:  {},
 	PermissionAPIKeysWrite: {},
+
+	PermissionEndpointsRead:  {},
+	PermissionEndpointsWrite: {},
+
+	PermissionSubscriptionsRead:  {},
+	PermissionSubscriptionsWrite: {},
 }
 
 func ValidatePermissions(permissions []Permission) error {
@@ -54,4 +66,16 @@ func permissionsFromStrings(values []string) ([]Permission, error) {
 	}
 
 	return permissions, nil
+}
+
+func AllPermissions() []Permission {
+	return []Permission{
+		PermissionEventsWrite,
+		PermissionAPIKeysRead,
+		PermissionAPIKeysWrite,
+		PermissionEndpointsRead,
+		PermissionEndpointsWrite,
+		PermissionSubscriptionsRead,
+		PermissionSubscriptionsWrite,
+	}
 }

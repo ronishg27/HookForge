@@ -18,6 +18,8 @@ type RouterDependencies struct {
 	LastUsedUpdater         APIKeyLastUsedUpdater
 	EventIngestionService   EventIngestionService
 	APIKeyManagementService APIKeyManagementService
+	EndpointService         EndpointService
+	SubscriptionService     SubscriptionService
 }
 
 func NewRouter(deps RouterDependencies) *gin.Engine {
@@ -50,6 +52,8 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 
 	eventHandler := NewEventHandler(deps.EventIngestionService)
 	apiKeyHandler := NewAPIKeyHandler(deps.APIKeyManagementService)
+	endpointHandler := NewEndpointHandler(deps.EndpointService)
+	subscriptionHandler := NewSubscriptionHandler(deps.SubscriptionService)
 
 	api := router.Group("/api/v1")
 	api.Use(APIKeyAuth(
@@ -62,6 +66,16 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 	api.POST("/api-keys", RequirePermission(apikey.PermissionAPIKeysWrite), apiKeyHandler.Create)
 	api.GET("/api-keys", RequirePermission(apikey.PermissionAPIKeysRead), apiKeyHandler.List)
 	api.DELETE("/api-keys/:id", RequirePermission(apikey.PermissionAPIKeysWrite), apiKeyHandler.Revoke)
+
+	api.POST("/endpoints", RequirePermission(apikey.PermissionEndpointsWrite), endpointHandler.Create)
+	api.GET("/endpoints", RequirePermission(apikey.PermissionEndpointsRead), endpointHandler.List)
+	api.GET("/endpoints/:id", RequirePermission(apikey.PermissionEndpointsRead), endpointHandler.Get)
+	api.PATCH("/endpoints/:id", RequirePermission(apikey.PermissionEndpointsWrite), endpointHandler.Update)
+	api.DELETE("/endpoints/:id", RequirePermission(apikey.PermissionEndpointsWrite), endpointHandler.Deactivate)
+
+	api.GET("/endpoints/:id/subscriptions", RequirePermission(apikey.PermissionSubscriptionsRead), subscriptionHandler.List)
+	api.PUT("/endpoints/:id/subscriptions", RequirePermission(apikey.PermissionSubscriptionsWrite), subscriptionHandler.ReplaceAll)
+	api.DELETE("/endpoints/:id/subscriptions/:eventType", RequirePermission(apikey.PermissionSubscriptionsWrite), subscriptionHandler.Remove)
 
 	return router
 }
