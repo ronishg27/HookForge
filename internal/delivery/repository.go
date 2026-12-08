@@ -19,6 +19,21 @@ type Repository interface {
 	ListByTenantID(
 		ctx context.Context,
 		tenantID uuid.UUID,
+		filters ListFilters,
+	) ([]Delivery, error)
+
+	ListByEventID(
+		ctx context.Context,
+		tenantID uuid.UUID,
+		eventID uuid.UUID,
+		filters ListFilters,
+	) ([]Delivery, error)
+
+	ListByEndpointID(
+		ctx context.Context,
+		tenantID uuid.UUID,
+		endpointID uuid.UUID,
+		filters ListFilters,
 	) ([]Delivery, error)
 
 	ClaimReady(
@@ -77,4 +92,11 @@ type Repository interface {
 		ctx context.Context,
 		limit int,
 	) (int, error)
+}
+
+type ListFilters struct {
+	Status          *DeliveryStatus
+	Limit           int
+	CursorCreatedAt *time.Time
+	CursorID        *uuid.UUID
 }

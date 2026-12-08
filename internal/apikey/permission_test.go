@@ -22,6 +22,13 @@ func TestValidatePermissions(t *testing.T) {
 			},
 		},
 		{
+			name: "valid delivery permissions",
+			permissions: []Permission{
+				PermissionDeliveriesRead,
+				PermissionDeliveriesReplay,
+			},
+		},
+		{
 			name: "empty permissions",
 		},
 		{

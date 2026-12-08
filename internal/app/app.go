@@ -62,6 +62,7 @@ func New(
 	subscriptionService := endpoint.NewSubscriptionService(endpointRepo, subscriptionRepo)
 	eventRepo := event.NewPostgresRepository(pool)
 	deliveryRepo := delivery.NewPostgresRepository(pool)
+	deliveryService := delivery.NewService(deliveryRepo, endpointService)
 
 	apiKeyRepo := apikey.NewPostgresRepository(pool)
 	apiKeyService := apikey.NewService(apiKeyRepo)
@@ -77,6 +78,7 @@ func New(
 		EventIngestionService:   ingestionService,
 		EndpointService:         endpointService,
 		SubscriptionService:     subscriptionService,
+		DeliveryService:         deliveryService,
 	})
 	httpServer, err := httptransport.NewServer(cfg.AppPort, router)
 	if err != nil {

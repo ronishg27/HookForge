@@ -13,6 +13,11 @@ run:
 build:
 	go build -o bin/hookforge ./cmd/hookforge
 
+build-go: 
+	go build -o bin/hookforge ./cmd/hookforge
+	go build -o bin/hookforge ./cmd/migrate
+	go build -o bin/hookforge ./cmd/provision
+
 test:
 	go test ./...
 

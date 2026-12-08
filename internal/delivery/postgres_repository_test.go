@@ -197,7 +197,7 @@ func TestPostgresRepository_ListByTenantID(t *testing.T) {
 		t.Fatalf("create delivery: %v", err)
 	}
 
-	deliveries, err := repo.ListByTenantID(ctx, tenantID)
+	deliveries, err := repo.ListByTenantID(ctx, tenantID, ListFilters{})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestPostgresRepository_ListByTenantID_Empty(t *testing.T) {
 
 	repo := NewPostgresRepository(pool)
 
-	deliveries, err := repo.ListByTenantID(ctx, tenantID)
+	deliveries, err := repo.ListByTenantID(ctx, tenantID, ListFilters{})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}

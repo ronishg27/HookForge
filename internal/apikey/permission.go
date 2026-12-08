@@ -13,6 +13,9 @@ const (
 
 	PermissionSubscriptionsRead  Permission = "subscriptions:read"
 	PermissionSubscriptionsWrite Permission = "subscriptions:write"
+
+	PermissionDeliveriesRead   Permission = "deliveries:read"
+	PermissionDeliveriesReplay Permission = "deliveries:replay"
 )
 
 var supportedPermissions = map[Permission]struct{}{
@@ -25,6 +28,9 @@ var supportedPermissions = map[Permission]struct{}{
 
 	PermissionSubscriptionsRead:  {},
 	PermissionSubscriptionsWrite: {},
+
+	PermissionDeliveriesRead:   {},
+	PermissionDeliveriesReplay: {},
 }
 
 func ValidatePermissions(permissions []Permission) error {
@@ -77,5 +83,7 @@ func AllPermissions() []Permission {
 		PermissionEndpointsWrite,
 		PermissionSubscriptionsRead,
 		PermissionSubscriptionsWrite,
+		PermissionDeliveriesRead,
+		PermissionDeliveriesReplay,
 	}
 }

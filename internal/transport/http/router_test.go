@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/ronishg27/HookForge/internal/apikey"
+	"github.com/ronishg27/HookForge/internal/delivery"
 	"github.com/ronishg27/HookForge/internal/endpoint"
 )
 
@@ -429,6 +430,406 @@ func TestRouter_EndpointAndSubscriptionRoutes_Permissions(t *testing.T) {
 			router.ServeHTTP(rec, req)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("expected status %d, got %d; body: %s", tt.wantStatus, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestRouter_DeliveryRoutes_RequireAuthentication(t *testing.T) {
+	router := NewRouter(RouterDependencies{})
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "list deliveries", method: http.MethodGet, path: "/api/v1/deliveries"},
+		{name: "get delivery", method: http.MethodGet, path: "/api/v1/deliveries/00000000-0000-0000-0000-000000000001"},
+		{name: "list attempts", method: http.MethodGet, path: "/api/v1/deliveries/00000000-0000-0000-0000-000000000001/attempts"},
+		{name: "list by event", method: http.MethodGet, path: "/api/v1/events/00000000-0000-0000-0000-000000000001/deliveries"},
+		{name: "list by endpoint", method: http.MethodGet, path: "/api/v1/endpoints/00000000-0000-0000-0000-000000000001/deliveries"},
+		{name: "replay delivery", method: http.MethodPost, path: "/api/v1/deliveries/00000000-0000-0000-0000-000000000001/replay"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf(
+					"expected status %d, got %d; body: %s",
+					http.StatusUnauthorized,
+					rec.Code,
+					rec.Body.String(),
+				)
+			}
+		})
+	}
+}
+
+func TestRouter_DeliveryRoutes_RequirePermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	deliveryID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	now := time.Now().UTC()
+
+	tests := []struct {
+		name            string
+		method          string
+		path            string
+		requiredPerm    apikey.Permission
+		deliveryService *fakeDeliveryService
+	}{
+		{
+			name:         "GET /api/v1/deliveries requires deliveries:read",
+			method:       http.MethodGet,
+			path:         "/api/v1/deliveries",
+			requiredPerm: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listResult: []delivery.Delivery{{ID: uuid.New(), TenantID: uuid.New(), Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+		},
+		{
+			name:         "GET /api/v1/deliveries/:id requires deliveries:read",
+			method:       http.MethodGet,
+			path:         "/api/v1/deliveries/" + deliveryID.String(),
+			requiredPerm: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				getByIDResult: &delivery.Delivery{ID: deliveryID, TenantID: uuid.New(), Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now},
+			},
+		},
+		{
+			name:         "GET /api/v1/deliveries/:id/attempts requires deliveries:read",
+			method:       http.MethodGet,
+			path:         "/api/v1/deliveries/" + deliveryID.String() + "/attempts",
+			requiredPerm: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listAttemptsResult: []delivery.DeliveryAttempt{{ID: uuid.New(), DeliveryID: deliveryID, AttemptNumber: 1, StartedAt: now}},
+			},
+		},
+		{
+			name:         "GET /api/v1/events/:eventID/deliveries requires deliveries:read",
+			method:       http.MethodGet,
+			path:         "/api/v1/events/" + eventID.String() + "/deliveries",
+			requiredPerm: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listByEventResult: []delivery.Delivery{{ID: uuid.New(), TenantID: uuid.New(), EventID: eventID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+		},
+		{
+			name:         "GET /api/v1/endpoints/:id/deliveries requires deliveries:read",
+			method:       http.MethodGet,
+			path:         "/api/v1/endpoints/" + endpointID.String() + "/deliveries",
+			requiredPerm: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listByEndpointResult: []delivery.Delivery{{ID: uuid.New(), TenantID: uuid.New(), EndpointID: endpointID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+		},
+		{
+			name:         "POST /api/v1/deliveries/:id/replay requires deliveries:replay",
+			method:       http.MethodPost,
+			path:         "/api/v1/deliveries/" + deliveryID.String() + "/replay",
+			requiredPerm: apikey.PermissionDeliveriesReplay,
+			deliveryService: &fakeDeliveryService{
+				replayResult: &delivery.Delivery{ID: uuid.New(), TenantID: uuid.New(), EventID: uuid.New(), EndpointID: uuid.New(), Status: delivery.StatusPending, ReplayOfDeliveryID: &deliveryID, CreatedAt: now, UpdatedAt: now},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name+" forbidden", func(t *testing.T) {
+			authenticator := &fakeAuthenticator{
+				apiKey: &apikey.APIKey{
+					ID:          uuid.New(),
+					TenantID:    uuid.New(),
+					Permissions: []apikey.Permission{},
+				},
+			}
+
+			router := NewRouter(RouterDependencies{
+				APIKeyAuthenticator: authenticator,
+				LastUsedUpdater:     &fakeLastUsedUpdater{},
+				DeliveryService:     tt.deliveryService,
+			})
+
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer test-key")
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("expected status %d, got %d; body: %s", http.StatusForbidden, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestRouter_DeliveryRoutes_Authorized(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tenantID := uuid.New()
+	deliveryID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	now := time.Now().UTC()
+
+	tests := []struct {
+		name            string
+		method          string
+		path            string
+		permission      apikey.Permission
+		deliveryService *fakeDeliveryService
+		wantStatus      int
+		verify          func(t *testing.T, service *fakeDeliveryService)
+	}{
+		{
+			name:       "GET /api/v1/deliveries succeeds with deliveries:read",
+			method:     http.MethodGet,
+			path:       "/api/v1/deliveries",
+			permission: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listResult: []delivery.Delivery{{ID: uuid.New(), TenantID: tenantID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+			wantStatus: http.StatusOK,
+			verify: func(t *testing.T, service *fakeDeliveryService) {
+				if service.listInput.tenantID != tenantID {
+					t.Errorf("expected tenantID %v, got %v", tenantID, service.listInput.tenantID)
+				}
+			},
+		},
+		{
+			name:       "GET /api/v1/deliveries/:id succeeds with deliveries:read",
+			method:     http.MethodGet,
+			path:       "/api/v1/deliveries/" + deliveryID.String(),
+			permission: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				getByIDResult: &delivery.Delivery{ID: deliveryID, TenantID: tenantID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now},
+			},
+			wantStatus: http.StatusOK,
+			verify: func(t *testing.T, service *fakeDeliveryService) {
+				if service.getByIDInput.tenantID != tenantID || service.getByIDInput.deliveryID != deliveryID {
+					t.Errorf("args mismatch: tenantID=%v, deliveryID=%v", service.getByIDInput.tenantID, service.getByIDInput.deliveryID)
+				}
+			},
+		},
+		{
+			name:       "GET /api/v1/deliveries/:id/attempts succeeds with deliveries:read",
+			method:     http.MethodGet,
+			path:       "/api/v1/deliveries/" + deliveryID.String() + "/attempts",
+			permission: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listAttemptsResult: []delivery.DeliveryAttempt{{ID: uuid.New(), DeliveryID: deliveryID, AttemptNumber: 1, StartedAt: now}},
+			},
+			wantStatus: http.StatusOK,
+			verify: func(t *testing.T, service *fakeDeliveryService) {
+				if service.listAttemptsInput.tenantID != tenantID || service.listAttemptsInput.deliveryID != deliveryID {
+					t.Errorf("args mismatch: tenantID=%v, deliveryID=%v", service.listAttemptsInput.tenantID, service.listAttemptsInput.deliveryID)
+				}
+			},
+		},
+		{
+			name:       "GET /api/v1/events/:eventID/deliveries succeeds with deliveries:read",
+			method:     http.MethodGet,
+			path:       "/api/v1/events/" + eventID.String() + "/deliveries",
+			permission: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listByEventResult: []delivery.Delivery{{ID: uuid.New(), TenantID: tenantID, EventID: eventID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+			wantStatus: http.StatusOK,
+			verify: func(t *testing.T, service *fakeDeliveryService) {
+				if service.listByEventInput.tenantID != tenantID || service.listByEventInput.eventID != eventID {
+					t.Errorf("args mismatch: tenantID=%v, eventID=%v", service.listByEventInput.tenantID, service.listByEventInput.eventID)
+				}
+			},
+		},
+		{
+			name:       "GET /api/v1/endpoints/:id/deliveries succeeds with deliveries:read",
+			method:     http.MethodGet,
+			path:       "/api/v1/endpoints/" + endpointID.String() + "/deliveries",
+			permission: apikey.PermissionDeliveriesRead,
+			deliveryService: &fakeDeliveryService{
+				listByEndpointResult: []delivery.Delivery{{ID: uuid.New(), TenantID: tenantID, EndpointID: endpointID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+			wantStatus: http.StatusOK,
+			verify: func(t *testing.T, service *fakeDeliveryService) {
+				if service.listByEndpointInput.tenantID != tenantID || service.listByEndpointInput.endpointID != endpointID {
+					t.Errorf("args mismatch: tenantID=%v, endpointID=%v", service.listByEndpointInput.tenantID, service.listByEndpointInput.endpointID)
+				}
+			},
+		},
+		{
+			name:       "POST /api/v1/deliveries/:id/replay succeeds with deliveries:replay",
+			method:     http.MethodPost,
+			path:       "/api/v1/deliveries/" + deliveryID.String() + "/replay",
+			permission: apikey.PermissionDeliveriesReplay,
+			deliveryService: &fakeDeliveryService{
+				replayResult: &delivery.Delivery{ID: uuid.New(), TenantID: tenantID, EventID: uuid.New(), EndpointID: uuid.New(), Status: delivery.StatusPending, ReplayOfDeliveryID: &deliveryID, CreatedAt: now, UpdatedAt: now},
+			},
+			wantStatus: http.StatusCreated,
+			verify: func(t *testing.T, service *fakeDeliveryService) {
+				if service.replayInput.TenantID != tenantID || service.replayInput.DeliveryID != deliveryID {
+					t.Errorf("args mismatch: tenantID=%v, deliveryID=%v", service.replayInput.TenantID, service.replayInput.DeliveryID)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			authenticator := &fakeAuthenticator{
+				apiKey: &apikey.APIKey{
+					ID:          uuid.New(),
+					TenantID:    tenantID,
+					Permissions: []apikey.Permission{tt.permission},
+				},
+			}
+
+			router := NewRouter(RouterDependencies{
+				APIKeyAuthenticator: authenticator,
+				LastUsedUpdater:     &fakeLastUsedUpdater{},
+				DeliveryService:     tt.deliveryService,
+			})
+
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer test-key")
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("expected status %d, got %d; body: %s", tt.wantStatus, rec.Code, rec.Body.String())
+			}
+
+			if tt.verify != nil {
+				tt.verify(t, tt.deliveryService)
+			}
+		})
+	}
+}
+
+func TestRouter_DeliveryRoutes_ReadOnlyKeyCannotReplay(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tenantID := uuid.New()
+	deliveryID := uuid.New()
+	now := time.Now().UTC()
+
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:          uuid.New(),
+			TenantID:    tenantID,
+			Permissions: []apikey.Permission{apikey.PermissionDeliveriesRead},
+		},
+	}
+
+	deliveryService := &fakeDeliveryService{
+		replayResult: &delivery.Delivery{ID: uuid.New(), TenantID: tenantID, EventID: uuid.New(), EndpointID: uuid.New(), Status: delivery.StatusPending, ReplayOfDeliveryID: &deliveryID, CreatedAt: now, UpdatedAt: now},
+	}
+
+	router := NewRouter(RouterDependencies{
+		APIKeyAuthenticator: authenticator,
+		LastUsedUpdater:     &fakeLastUsedUpdater{},
+		DeliveryService:     deliveryService,
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/deliveries/"+deliveryID.String()+"/replay", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	rec := httptest.NewRecorder()
+
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected status %d, got %d; body: %s", http.StatusForbidden, rec.Code, rec.Body.String())
+	}
+}
+
+func TestRouter_DeliveryRoutes_ReplayOnlyKeyCannotRead(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tenantID := uuid.New()
+	deliveryID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	now := time.Now().UTC()
+
+	authenticator := &fakeAuthenticator{
+		apiKey: &apikey.APIKey{
+			ID:          uuid.New(),
+			TenantID:    tenantID,
+			Permissions: []apikey.Permission{apikey.PermissionDeliveriesReplay},
+		},
+	}
+
+	readOnlyRoutes := []struct {
+		name            string
+		method          string
+		path            string
+		deliveryService *fakeDeliveryService
+	}{
+		{
+			name:   "GET /api/v1/deliveries",
+			method: http.MethodGet,
+			path:   "/api/v1/deliveries",
+			deliveryService: &fakeDeliveryService{
+				listResult: []delivery.Delivery{{ID: uuid.New(), TenantID: tenantID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+		},
+		{
+			name:   "GET /api/v1/deliveries/:id",
+			method: http.MethodGet,
+			path:   "/api/v1/deliveries/" + deliveryID.String(),
+			deliveryService: &fakeDeliveryService{
+				getByIDResult: &delivery.Delivery{ID: deliveryID, TenantID: tenantID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now},
+			},
+		},
+		{
+			name:   "GET /api/v1/deliveries/:id/attempts",
+			method: http.MethodGet,
+			path:   "/api/v1/deliveries/" + deliveryID.String() + "/attempts",
+			deliveryService: &fakeDeliveryService{
+				listAttemptsResult: []delivery.DeliveryAttempt{{ID: uuid.New(), DeliveryID: deliveryID, AttemptNumber: 1, StartedAt: now}},
+			},
+		},
+		{
+			name:   "GET /api/v1/events/:eventID/deliveries",
+			method: http.MethodGet,
+			path:   "/api/v1/events/" + eventID.String() + "/deliveries",
+			deliveryService: &fakeDeliveryService{
+				listByEventResult: []delivery.Delivery{{ID: uuid.New(), TenantID: tenantID, EventID: eventID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+		},
+		{
+			name:   "GET /api/v1/endpoints/:id/deliveries",
+			method: http.MethodGet,
+			path:   "/api/v1/endpoints/" + endpointID.String() + "/deliveries",
+			deliveryService: &fakeDeliveryService{
+				listByEndpointResult: []delivery.Delivery{{ID: uuid.New(), TenantID: tenantID, EndpointID: endpointID, Status: delivery.StatusDelivered, CreatedAt: now, UpdatedAt: now}},
+			},
+		},
+	}
+
+	for _, tt := range readOnlyRoutes {
+		t.Run(tt.name, func(t *testing.T) {
+			router := NewRouter(RouterDependencies{
+				APIKeyAuthenticator: authenticator,
+				LastUsedUpdater:     &fakeLastUsedUpdater{},
+				DeliveryService:     tt.deliveryService,
+			})
+
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Authorization", "Bearer test-key")
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("expected status %d, got %d; body: %s", http.StatusForbidden, rec.Code, rec.Body.String())
 			}
 		})
 	}

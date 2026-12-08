@@ -237,52 +237,6 @@ func (r *PostgresRepository) GetByID(ctx context.Context, tenantID uuid.UUID, de
 	return d, nil
 }
 
-// ListByTenantID implements [Repository].
-func (r *PostgresRepository) ListByTenantID(ctx context.Context, tenantID uuid.UUID) ([]Delivery, error) {
-	rows, err := r.db.Query(ctx, `
-		SELECT
-			id,
-			tenant_id,
-			event_id,
-			endpoint_id,
-			status,
-			attempt_count,
-			next_attempt_at,
-			lease_token,
-			lease_expires_at,
-			completed_at,
-			replay_of_delivery_id,
-			created_at,
-			updated_at
-		FROM deliveries
-		WHERE tenant_id = $1
-		ORDER BY created_at DESC, id DESC
-	`, tenantID)
-
-	if err != nil {
-		return nil, fmt.Errorf("list deliveries: %w", err)
-	}
-	defer rows.Close()
-
-	deliveries := make([]Delivery, 0)
-
-	for rows.Next() {
-		d, err := scanDelivery(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan delivery: %w", err)
-		}
-
-		deliveries = append(deliveries, *d)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate deliveries: %w", err)
-	}
-
-	return deliveries, nil
-
-}
-
 // MarkDelivered implements [Repository].
 func (r *PostgresRepository) MarkDelivered(ctx context.Context, deliveryID uuid.UUID, leaseToken uuid.UUID, completedAt time.Time) error {
 
@@ -593,6 +547,104 @@ func (r *PostgresRepository) RecoverExpiredLeases(
 	}
 
 	return int(tag.RowsAffected()), nil
+}
+
+func (r *PostgresRepository) ListByTenantID(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	filters ListFilters,
+) ([]Delivery, error) {
+	return r.listDeliveries(ctx, "tenant_id = $1", []interface{}{tenantID}, filters)
+}
+
+func (r *PostgresRepository) ListByEventID(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	eventID uuid.UUID,
+	filters ListFilters,
+) ([]Delivery, error) {
+	return r.listDeliveries(ctx, "tenant_id = $1 AND event_id = $2", []interface{}{tenantID, eventID}, filters)
+}
+
+func (r *PostgresRepository) ListByEndpointID(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	endpointID uuid.UUID,
+	filters ListFilters,
+) ([]Delivery, error) {
+	return r.listDeliveries(ctx, "tenant_id = $1 AND endpoint_id = $2", []interface{}{tenantID, endpointID}, filters)
+}
+
+func (r *PostgresRepository) listDeliveries(
+	ctx context.Context,
+	whereClause string,
+	args []interface{},
+	filters ListFilters,
+) ([]Delivery, error) {
+	if filters.Limit <= 0 {
+		filters.Limit = 20
+	}
+	if filters.Limit > 100 {
+		filters.Limit = 100
+	}
+
+	query := `
+		SELECT
+			id,
+			tenant_id,
+			event_id,
+			endpoint_id,
+			status,
+			attempt_count,
+			next_attempt_at,
+			lease_token,
+			lease_expires_at,
+			completed_at,
+			replay_of_delivery_id,
+			created_at,
+			updated_at
+		FROM deliveries
+		WHERE ` + whereClause
+
+	argIndex := len(args) + 1
+
+	if filters.Status != nil {
+		query += fmt.Sprintf(" AND status = $%d", argIndex)
+		args = append(args, *filters.Status)
+		argIndex++
+	}
+
+	if filters.CursorCreatedAt != nil && filters.CursorID != nil {
+		query += fmt.Sprintf(" AND (created_at < $%d OR (created_at = $%d AND id < $%d))", argIndex, argIndex+1, argIndex+2)
+		args = append(args, *filters.CursorCreatedAt, *filters.CursorID, *filters.CursorID)
+		argIndex += 3
+	}
+
+	query += " ORDER BY created_at DESC, id DESC"
+	query += fmt.Sprintf(" LIMIT $%d", argIndex)
+	args = append(args, filters.Limit)
+
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list deliveries: %w", err)
+	}
+	defer rows.Close()
+
+	deliveries := make([]Delivery, 0)
+
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan delivery: %w", err)
+		}
+		deliveries = append(deliveries, *d)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate deliveries: %w", err)
+	}
+
+	return deliveries, nil
 }
 
 var _ Repository = (*PostgresRepository)(nil)

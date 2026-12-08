@@ -20,6 +20,7 @@ type RouterDependencies struct {
 	APIKeyManagementService APIKeyManagementService
 	EndpointService         EndpointService
 	SubscriptionService     SubscriptionService
+	DeliveryService         DeliveryService
 }
 
 func NewRouter(deps RouterDependencies) *gin.Engine {
@@ -54,6 +55,7 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 	apiKeyHandler := NewAPIKeyHandler(deps.APIKeyManagementService)
 	endpointHandler := NewEndpointHandler(deps.EndpointService)
 	subscriptionHandler := NewSubscriptionHandler(deps.SubscriptionService)
+	deliveryHandler := NewDeliveryHandler(deps.DeliveryService)
 
 	api := router.Group("/api/v1")
 	api.Use(APIKeyAuth(
@@ -69,9 +71,16 @@ func NewRouter(deps RouterDependencies) *gin.Engine {
 
 	api.POST("/endpoints", RequirePermission(apikey.PermissionEndpointsWrite), endpointHandler.Create)
 	api.GET("/endpoints", RequirePermission(apikey.PermissionEndpointsRead), endpointHandler.List)
+	api.GET("/endpoints/:id/deliveries", RequirePermission(apikey.PermissionDeliveriesRead), deliveryHandler.ListByEndpoint)
 	api.GET("/endpoints/:id", RequirePermission(apikey.PermissionEndpointsRead), endpointHandler.Get)
 	api.PATCH("/endpoints/:id", RequirePermission(apikey.PermissionEndpointsWrite), endpointHandler.Update)
 	api.DELETE("/endpoints/:id", RequirePermission(apikey.PermissionEndpointsWrite), endpointHandler.Deactivate)
+
+	api.GET("/deliveries", RequirePermission(apikey.PermissionDeliveriesRead), deliveryHandler.List)
+	api.GET("/deliveries/:id", RequirePermission(apikey.PermissionDeliveriesRead), deliveryHandler.Get)
+	api.GET("/deliveries/:id/attempts", RequirePermission(apikey.PermissionDeliveriesRead), deliveryHandler.ListAttempts)
+	api.GET("/events/:eventID/deliveries", RequirePermission(apikey.PermissionDeliveriesRead), deliveryHandler.ListByEvent)
+	api.POST("/deliveries/:id/replay", RequirePermission(apikey.PermissionDeliveriesReplay), deliveryHandler.Replay)
 
 	api.GET("/endpoints/:id/subscriptions", RequirePermission(apikey.PermissionSubscriptionsRead), subscriptionHandler.List)
 	api.PUT("/endpoints/:id/subscriptions", RequirePermission(apikey.PermissionSubscriptionsWrite), subscriptionHandler.ReplaceAll)
