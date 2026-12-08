@@ -75,6 +75,9 @@ type fakeDeliveryExecutionRepository struct {
 
 	lastAttemptResult    delivery.AttemptResult
 	lastScheduledRetryAt time.Time
+
+	lastFailedDeliveryID uuid.UUID
+	lastFailedLeaseToken uuid.UUID
 }
 
 func (f *fakeDeliveryExecutionRepository) StartAttempt(
@@ -127,11 +130,13 @@ func (f *fakeDeliveryExecutionRepository) MarkDelivered(
 
 func (f *fakeDeliveryExecutionRepository) MarkFailed(
 	_ context.Context,
-	_ uuid.UUID,
-	_ uuid.UUID,
+	deliveryID uuid.UUID,
+	leaseToken uuid.UUID,
 	_ time.Time,
 ) error {
 	f.failedCalls++
+	f.lastFailedDeliveryID = deliveryID
+	f.lastFailedLeaseToken = leaseToken
 	return f.failedErr
 }
 
@@ -321,6 +326,118 @@ func TestWebhookDeliveryProcessor_Process_InactiveEndpoint(t *testing.T) {
 
 	if sender.calls != 0 {
 		t.Error("should not send webhook to an inactive endpoint")
+	}
+
+	if deliveries.deliveredCalls != 0 {
+		t.Error("inactive endpoint must not mark delivery as delivered")
+	}
+
+	if deliveries.retryScheduledCalls != 0 {
+		t.Error("inactive endpoint must not schedule retry")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_InactiveEndpoint_MarkFailedError(t *testing.T) {
+	processor, _, endpoints, deliveries, sender, d :=
+		newWebhookProcessorFixture()
+
+	endpoints.endpoint.IsActive = false
+
+	markFailedErr := errors.New("mark failed db error")
+	deliveries.failedErr = markFailedErr
+
+	err := processor.Process(context.Background(), d)
+
+	if !errors.Is(err, markFailedErr) {
+		t.Fatalf("expected MarkFailed error to propagate, got %v", err)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected MarkFailed to be called once, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.startCalls != 0 {
+		t.Error("should not start an attempt for an inactive endpoint")
+	}
+
+	if sender.calls != 0 {
+		t.Error("should not send webhook to an inactive endpoint")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_InactiveEndpoint_VerifiesMarkFailedCalled(t *testing.T) {
+	// Test that MarkFailed is called when endpoint is inactive
+	// Using a fresh fixture with inactive endpoint
+	tenantID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	deliveryID := uuid.New()
+	leaseToken := uuid.New()
+
+	eventReader := &fakeEventReader{
+		event: &event.Event{
+			ID:        eventID,
+			TenantID:  tenantID,
+			EventType: "order.created",
+			Payload:   []byte(`{"order_id":"order-123"}`),
+			CreatedAt: time.Now().UTC(),
+		},
+	}
+
+	endpointReader := &fakeEndpointReader{
+		endpoint: &endpoint.WebhookEndpoint{
+			ID:       endpointID,
+			TenantID: tenantID,
+			URL:      "https://example.com/webhook",
+			IsActive: false,
+		},
+		secret: "whsec_test-signing-secret",
+	}
+
+	deliveries := &fakeDeliveryExecutionRepository{}
+	webhookSender := &fakeWebhookSender{}
+	retryPolicy, _ := NewRetryPolicy(8, 5*time.Second, time.Hour)
+
+	processor, _ := NewWebhookDeliveryProcessor(
+		eventReader,
+		endpointReader,
+		deliveries,
+		webhookSender,
+		retryPolicy,
+	)
+
+	d := delivery.Delivery{
+		ID:         deliveryID,
+		TenantID:   tenantID,
+		EventID:    eventID,
+		EndpointID: endpointID,
+		Status:     delivery.StatusProcessing,
+		LeaseToken: &leaseToken,
+	}
+
+	err := processor.Process(context.Background(), d)
+	if err != nil {
+		t.Fatalf("process inactive endpoint: %v", err)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected MarkFailed called once, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.startCalls != 0 {
+		t.Error("should not start an attempt for an inactive endpoint")
+	}
+
+	if webhookSender.calls != 0 {
+		t.Error("should not send webhook to an inactive endpoint")
+	}
+
+	if deliveries.deliveredCalls != 0 {
+		t.Error("inactive endpoint must not mark delivery as delivered")
+	}
+
+	if deliveries.retryScheduledCalls != 0 {
+		t.Error("inactive endpoint must not schedule retry")
 	}
 }
 
@@ -644,5 +761,285 @@ func TestWebhookDeliveryProcessor_Process_RetryAfter(t *testing.T) {
 
 	if deliveries.failedCalls != 0 {
 		t.Error("retryable response must not mark delivery as failed")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_EventNotFound(t *testing.T) {
+	tenantID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	deliveryID := uuid.New()
+	leaseToken := uuid.New()
+
+	eventReader := &fakeEventReader{
+		err: event.ErrNotFound,
+	}
+
+	endpointReader := &fakeEndpointReader{
+		endpoint: &endpoint.WebhookEndpoint{
+			ID:       endpointID,
+			TenantID: tenantID,
+			URL:      "https://example.com/webhook",
+			IsActive: true,
+		},
+		secret: "whsec_test-signing-secret",
+	}
+
+	deliveries := &fakeDeliveryExecutionRepository{}
+	webhookSender := &fakeWebhookSender{}
+	retryPolicy, _ := NewRetryPolicy(8, 5*time.Second, time.Hour)
+
+	processor, _ := NewWebhookDeliveryProcessor(
+		eventReader,
+		endpointReader,
+		deliveries,
+		webhookSender,
+		retryPolicy,
+	)
+
+	d := delivery.Delivery{
+		ID:         deliveryID,
+		TenantID:   tenantID,
+		EventID:    eventID,
+		EndpointID: endpointID,
+		Status:     delivery.StatusProcessing,
+		LeaseToken: &leaseToken,
+	}
+
+	err := processor.Process(context.Background(), d)
+	if err != nil {
+		t.Fatalf("expected nil error for missing event, got %v", err)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected MarkFailed called once, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.lastFailedDeliveryID != deliveryID {
+		t.Errorf("expected delivery ID %s, got %s", deliveryID, deliveries.lastFailedDeliveryID)
+	}
+
+	if deliveries.lastFailedLeaseToken != leaseToken {
+		t.Errorf("expected lease token %s, got %s", leaseToken, deliveries.lastFailedLeaseToken)
+	}
+
+	if deliveries.startCalls != 0 {
+		t.Error("should not start an attempt for missing event")
+	}
+
+	if webhookSender.calls != 0 {
+		t.Error("should not send webhook for missing event")
+	}
+
+	if deliveries.deliveredCalls != 0 {
+		t.Error("missing event must not mark delivery as delivered")
+	}
+
+	if deliveries.retryScheduledCalls != 0 {
+		t.Error("missing event must not schedule retry")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_EndpointNotFound(t *testing.T) {
+	tenantID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	deliveryID := uuid.New()
+	leaseToken := uuid.New()
+
+	eventReader := &fakeEventReader{
+		event: &event.Event{
+			ID:        eventID,
+			TenantID:  tenantID,
+			EventType: "order.created",
+			Payload:   []byte(`{"order_id":"order-123"}`),
+			CreatedAt: time.Now().UTC(),
+		},
+	}
+
+	endpointReader := &fakeEndpointReader{
+		getErr: endpoint.ErrNotFound,
+	}
+
+	deliveries := &fakeDeliveryExecutionRepository{}
+	webhookSender := &fakeWebhookSender{}
+	retryPolicy, _ := NewRetryPolicy(8, 5*time.Second, time.Hour)
+
+	processor, _ := NewWebhookDeliveryProcessor(
+		eventReader,
+		endpointReader,
+		deliveries,
+		webhookSender,
+		retryPolicy,
+	)
+
+	d := delivery.Delivery{
+		ID:         deliveryID,
+		TenantID:   tenantID,
+		EventID:    eventID,
+		EndpointID: endpointID,
+		Status:     delivery.StatusProcessing,
+		LeaseToken: &leaseToken,
+	}
+
+	err := processor.Process(context.Background(), d)
+	if err != nil {
+		t.Fatalf("expected nil error for missing endpoint, got %v", err)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected MarkFailed called once, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.lastFailedDeliveryID != deliveryID {
+		t.Errorf("expected delivery ID %s, got %s", deliveryID, deliveries.lastFailedDeliveryID)
+	}
+
+	if deliveries.lastFailedLeaseToken != leaseToken {
+		t.Errorf("expected lease token %s, got %s", leaseToken, deliveries.lastFailedLeaseToken)
+	}
+
+	if deliveries.startCalls != 0 {
+		t.Error("should not start an attempt for missing endpoint")
+	}
+
+	if webhookSender.calls != 0 {
+		t.Error("should not send webhook for missing endpoint")
+	}
+
+	if deliveries.deliveredCalls != 0 {
+		t.Error("missing endpoint must not mark delivery as delivered")
+	}
+
+	if deliveries.retryScheduledCalls != 0 {
+		t.Error("missing endpoint must not schedule retry")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_EventNotFound_MarkFailedError(t *testing.T) {
+	tenantID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	deliveryID := uuid.New()
+	leaseToken := uuid.New()
+
+	eventReader := &fakeEventReader{
+		err: event.ErrNotFound,
+	}
+
+	endpointReader := &fakeEndpointReader{
+		endpoint: &endpoint.WebhookEndpoint{
+			ID:       endpointID,
+			TenantID: tenantID,
+			URL:      "https://example.com/webhook",
+			IsActive: true,
+		},
+		secret: "whsec_test-signing-secret",
+	}
+
+	deliveries := &fakeDeliveryExecutionRepository{
+		failedErr: errors.New("mark failed db error"),
+	}
+
+	webhookSender := &fakeWebhookSender{}
+	retryPolicy, _ := NewRetryPolicy(8, 5*time.Second, time.Hour)
+
+	processor, _ := NewWebhookDeliveryProcessor(
+		eventReader,
+		endpointReader,
+		deliveries,
+		webhookSender,
+		retryPolicy,
+	)
+
+	d := delivery.Delivery{
+		ID:         deliveryID,
+		TenantID:   tenantID,
+		EventID:    eventID,
+		EndpointID: endpointID,
+		Status:     delivery.StatusProcessing,
+		LeaseToken: &leaseToken,
+	}
+
+	err := processor.Process(context.Background(), d)
+
+	if !errors.Is(err, deliveries.failedErr) {
+		t.Fatalf("expected MarkFailed error to propagate, got %v", err)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected MarkFailed called once, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.startCalls != 0 {
+		t.Error("should not start an attempt for missing event")
+	}
+
+	if webhookSender.calls != 0 {
+		t.Error("should not send webhook for missing event")
+	}
+}
+
+func TestWebhookDeliveryProcessor_Process_EndpointNotFound_MarkFailedError(t *testing.T) {
+	tenantID := uuid.New()
+	eventID := uuid.New()
+	endpointID := uuid.New()
+	deliveryID := uuid.New()
+	leaseToken := uuid.New()
+
+	eventReader := &fakeEventReader{
+		event: &event.Event{
+			ID:        eventID,
+			TenantID:  tenantID,
+			EventType: "order.created",
+			Payload:   []byte(`{"order_id":"order-123"}`),
+			CreatedAt: time.Now().UTC(),
+		},
+	}
+
+	endpointReader := &fakeEndpointReader{
+		getErr: endpoint.ErrNotFound,
+	}
+
+	deliveries := &fakeDeliveryExecutionRepository{
+		failedErr: errors.New("mark failed db error"),
+	}
+
+	webhookSender := &fakeWebhookSender{}
+	retryPolicy, _ := NewRetryPolicy(8, 5*time.Second, time.Hour)
+
+	processor, _ := NewWebhookDeliveryProcessor(
+		eventReader,
+		endpointReader,
+		deliveries,
+		webhookSender,
+		retryPolicy,
+	)
+
+	d := delivery.Delivery{
+		ID:         deliveryID,
+		TenantID:   tenantID,
+		EventID:    eventID,
+		EndpointID: endpointID,
+		Status:     delivery.StatusProcessing,
+		LeaseToken: &leaseToken,
+	}
+
+	err := processor.Process(context.Background(), d)
+
+	if !errors.Is(err, deliveries.failedErr) {
+		t.Fatalf("expected MarkFailed error to propagate, got %v", err)
+	}
+
+	if deliveries.failedCalls != 1 {
+		t.Errorf("expected MarkFailed called once, got %d", deliveries.failedCalls)
+	}
+
+	if deliveries.startCalls != 0 {
+		t.Error("should not start an attempt for missing endpoint")
+	}
+
+	if webhookSender.calls != 0 {
+		t.Error("should not send webhook for missing endpoint")
 	}
 }

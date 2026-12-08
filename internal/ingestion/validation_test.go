@@ -3,6 +3,9 @@ package ingestion
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -169,6 +172,16 @@ func TestValidateInput_InvalidInputs(t *testing.T) {
 				IdempotencyKey: string(make([]byte, maxIdempotencyKeyLength+1)),
 			},
 		},
+		{
+			name: "payload exceeds maximum size",
+			input: &IngestEventInput{
+				TenantID:  uuid.New(),
+				EventType: "order.created",
+				// Create a JSON object that exceeds maxPayloadSize.
+				// Use a key with a long string value.
+				Payload: json.RawMessage(fmt.Sprintf(`{"data":%s}`, strconv.Quote(string(make([]byte, maxPayloadSize))))),
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -178,5 +191,29 @@ func TestValidateInput_InvalidInputs(t *testing.T) {
 				t.Errorf("validateInput() error = %v, want ErrInvalidInput", err)
 			}
 		})
+	}
+}
+
+func TestValidateInput_PayloadAtExactLimit(t *testing.T) {
+	// Create a JSON object that serializes to exactly maxPayloadSize bytes.
+	// Use a simple character that doesn't need escaping in JSON.
+	// Structure: {"d":"xxx..."} where "d" is a short key name.
+	// Overhead: {"d":""} = 8 bytes. So content = maxPayloadSize - 8.
+	contentSize := maxPayloadSize - len(`{"d":""}`)
+	payload := json.RawMessage(fmt.Sprintf(`{"d":%s}`, strconv.Quote(strings.Repeat("x", contentSize))))
+
+	if len(payload) != maxPayloadSize {
+		t.Fatalf("test setup error: payload size = %d, want %d", len(payload), maxPayloadSize)
+	}
+
+	input := &IngestEventInput{
+		TenantID:  uuid.New(),
+		EventType: "order.created",
+		Payload:   payload,
+	}
+
+	_, err := validateInput(input)
+	if err != nil {
+		t.Errorf("validateInput() error = %v, want nil for payload at exact limit", err)
 	}
 }

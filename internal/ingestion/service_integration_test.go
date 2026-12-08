@@ -349,3 +349,131 @@ func TestPostgresIngestionService_ConcurrentIdempotency(t *testing.T) {
 		t.Errorf("expected exactly 1 delivery, got %d", deliveryCount)
 	}
 }
+
+func TestPostgresIngestionService_ConcurrentIdempotencyDifferentPayloads(t *testing.T) {
+	pool, ctx, tenantID := setupIngestionServiceDB(t)
+
+	endpointID := createIngestionTestEndpoint(t, ctx, pool, tenantID)
+	createIngestionTestSubscription(t, ctx, pool, tenantID, endpointID, "order.created")
+
+	service := NewService(NewPostgresUnitOfWork(pool))
+
+	const concurrentRequests = 2
+
+	start := make(chan struct{})
+	results := make([]*IngestEventResult, concurrentRequests)
+	errs := make([]error, concurrentRequests)
+
+	var wg sync.WaitGroup
+
+	payloads := []string{
+		`{"order_id":"order-123","amount":100}`,
+		`{"order_id":"order-456","amount":200}`,
+	}
+
+	for i := 0; i < concurrentRequests; i++ {
+		wg.Add(1)
+
+		go func(index int) {
+			defer wg.Done()
+
+			<-start
+
+			input := &IngestEventInput{
+				TenantID:       tenantID,
+				EventType:      "order.created",
+				Payload:        json.RawMessage(payloads[index]),
+				IdempotencyKey: "order-123-created",
+			}
+
+			results[index], errs[index] = service.IngestEvent(ctx, input)
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+
+	successCount := 0
+	conflictCount := 0
+	var winningEventID uuid.UUID
+
+	for i := 0; i < concurrentRequests; i++ {
+		if errs[i] == nil {
+			successCount++
+			if results[i] != nil {
+				winningEventID = results[i].EventID
+			}
+		} else if errors.Is(errs[i], ErrIdempotencyConflict) {
+			conflictCount++
+		} else {
+			t.Fatalf("request %d failed with unexpected error: %v", i, errs[i])
+		}
+	}
+
+	if successCount != 1 {
+		t.Fatalf("expected exactly 1 success, got %d", successCount)
+	}
+
+	if conflictCount != 1 {
+		t.Fatalf("expected exactly 1 conflict, got %d", conflictCount)
+	}
+
+	if winningEventID == uuid.Nil {
+		t.Fatal("winning event ID should not be nil")
+	}
+
+	var eventCount int
+	err := pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM events
+		WHERE tenant_id = $1
+		  AND idempotency_key = $2
+	`, tenantID, "order-123-created").Scan(&eventCount)
+	if err != nil {
+		t.Fatalf("count events: %v", err)
+	}
+
+	if eventCount != 1 {
+		t.Errorf("expected exactly 1 event, got %d", eventCount)
+	}
+
+	var deliveryCount int
+	err = pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM deliveries
+		WHERE tenant_id = $1
+		  AND event_id = $2
+	`, tenantID, winningEventID).Scan(&deliveryCount)
+	if err != nil {
+		t.Fatalf("count deliveries: %v", err)
+	}
+
+	if deliveryCount != 1 {
+		t.Errorf("expected exactly 1 delivery for winning event, got %d", deliveryCount)
+	}
+
+	// Verify the losing event has no deliveries.
+	var otherEventID uuid.UUID
+	err = pool.QueryRow(ctx, `
+		SELECT id
+		FROM events
+		WHERE tenant_id = $1
+		  AND idempotency_key = $2
+		  AND id != $3
+	`, tenantID, "order-123-created", winningEventID).Scan(&otherEventID)
+	if err == nil {
+		var otherDeliveryCount int
+		err = pool.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM deliveries
+			WHERE tenant_id = $1
+			  AND event_id = $2
+		`, tenantID, otherEventID).Scan(&otherDeliveryCount)
+		if err != nil {
+			t.Fatalf("count deliveries for losing event: %v", err)
+		}
+		if otherDeliveryCount != 0 {
+			t.Errorf("expected 0 deliveries for losing event, got %d", otherDeliveryCount)
+		}
+	}
+}

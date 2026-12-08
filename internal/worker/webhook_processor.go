@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -149,6 +150,17 @@ func (p *WebhookDeliveryProcessor) Process(
 		d.EventID,
 	)
 	if err != nil {
+		if errors.Is(err, event.ErrNotFound) {
+			if markErr := p.deliveries.MarkFailed(
+				ctx,
+				d.ID,
+				*d.LeaseToken,
+				time.Now().UTC(),
+			); markErr != nil {
+				return fmt.Errorf("mark missing event delivery as failed: %w", markErr)
+			}
+			return nil
+		}
 		return fmt.Errorf("load event: %w", err)
 	}
 
@@ -163,6 +175,17 @@ func (p *WebhookDeliveryProcessor) Process(
 		d.EndpointID,
 	)
 	if err != nil {
+		if errors.Is(err, endpoint.ErrNotFound) {
+			if markErr := p.deliveries.MarkFailed(
+				ctx,
+				d.ID,
+				*d.LeaseToken,
+				time.Now().UTC(),
+			); markErr != nil {
+				return fmt.Errorf("mark missing endpoint delivery as failed: %w", markErr)
+			}
+			return nil
+		}
 		return fmt.Errorf("load endpoint: %w", err)
 	}
 

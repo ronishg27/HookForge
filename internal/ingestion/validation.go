@@ -15,6 +15,7 @@ import (
 const (
 	maxEventTypeLength      = 150
 	maxIdempotencyKeyLength = 255
+	maxPayloadSize          = 256 * 1024 // 256 KiB
 )
 
 func validateInput(input *IngestEventInput) ([]byte, error) {
@@ -44,6 +45,10 @@ func validateInput(input *IngestEventInput) ([]byte, error) {
 
 	if utf8.RuneCountInString(input.IdempotencyKey) > maxIdempotencyKeyLength {
 		return nil, fmt.Errorf("%w: idempotency key exceeds %d characters", ErrInvalidInput, maxIdempotencyKeyLength)
+	}
+
+	if len(input.Payload) > maxPayloadSize {
+		return nil, fmt.Errorf("%w: payload exceeds maximum size of %d bytes", ErrInvalidInput, maxPayloadSize)
 	}
 
 	payload, err := canonicalizePayload(input.Payload)

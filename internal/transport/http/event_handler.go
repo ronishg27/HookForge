@@ -40,6 +40,8 @@ type ingestEventResponse struct {
 	CreatedAt         time.Time `json:"created_at"`
 }
 
+const maxEventPayloadSize = 256 * 1024 // 256 KiB
+
 func (h *EventHandler) IngestEvent(c *gin.Context) {
 	identity, ok := AuthenticatedAPIKey(c)
 	if !ok {
@@ -49,8 +51,19 @@ func (h *EventHandler) IngestEvent(c *gin.Context) {
 		return
 	}
 
+	// Limit request body size before parsing to protect against oversized payloads.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxEventPayloadSize)
+
 	var request ingestEventRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
+		// Check if the error is due to body size limit exceeded.
+		if isRequestBodyTooLarge(err) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+				"error": "request body too large",
+			})
+			return
+		}
+
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "invalid request body",
 		})
@@ -88,4 +101,11 @@ func (h *EventHandler) IngestEvent(c *gin.Context) {
 		DeliveriesCreated: result.DeliveriesCreated,
 		CreatedAt:         result.CreatedAt,
 	})
+}
+
+// isRequestBodyTooLarge checks if the error is caused by http.MaxBytesReader
+// exceeding the configured limit.
+func isRequestBodyTooLarge(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	return errors.As(err, &maxBytesErr)
 }
