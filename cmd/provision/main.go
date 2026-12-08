@@ -1,7 +1,7 @@
 package main
 
 //usage:
-// go run ./cmd/provision -tenant "HookForge" -key "Initial Admin Key"
+// go run ./cmd/provision -tenant "HookForge" -key "Initial Admin Key" -permissions "events:write,api_keys:read,api_keys:write"
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"github.com/ronishg27/HookForge/internal/apikey"
 	"github.com/ronishg27/HookForge/internal/config"
 	"github.com/ronishg27/HookForge/internal/database"
 	"github.com/ronishg27/HookForge/internal/provisioning"
@@ -29,6 +30,12 @@ func main() {
 func run() error {
 	tenantName := flag.String("tenant", "", "Name of the tenant to create")
 	keyName := flag.String("key", "Initial API Key", "Name of the initial API key")
+	permissionsFlag := flag.String(
+		"permissions",
+		"",
+		"Comma-separated initial API key permissions",
+	)
+
 	flag.Parse()
 
 	if strings.TrimSpace(*tenantName) == "" {
@@ -37,6 +44,21 @@ func run() error {
 
 	if strings.TrimSpace(*keyName) == "" {
 		return fmt.Errorf("API key name cannot be empty")
+	}
+
+	rawPermissions := strings.Split(*permissionsFlag, ",")
+	permissions := make([]apikey.Permission, 0, len(rawPermissions))
+
+	for _, raw := range rawPermissions {
+		permission := strings.TrimSpace(raw)
+		if permission == "" {
+			return fmt.Errorf("permission cannot be empty")
+		}
+		permissions = append(permissions, apikey.Permission(permission))
+	}
+
+	if err := apikey.ValidatePermissions(permissions); err != nil {
+		return fmt.Errorf("invalid initial permissions: %w", err)
 	}
 
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -66,6 +88,7 @@ func run() error {
 		ctx,
 		*tenantName,
 		*keyName,
+		permissions,
 	)
 	if err != nil {
 		return fmt.Errorf("provision tenant: %w", err)

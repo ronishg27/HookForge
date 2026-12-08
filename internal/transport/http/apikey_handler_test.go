@@ -27,6 +27,8 @@ func (f *fakeAPIKeyManagementService) CreateKey(
 	_ context.Context,
 	tenantID uuid.UUID,
 	name string,
+	permissions []apikey.Permission,
+	actorPermissions []apikey.Permission,
 ) (*apikey.IssuedKey, error) {
 	f.tenantID = tenantID
 	f.name = name

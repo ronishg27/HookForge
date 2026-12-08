@@ -30,6 +30,7 @@ func (s *Service) Provision(
 	ctx context.Context,
 	tenantName string,
 	keyName string,
+	permissions []apikey.Permission,
 ) (*Result, error) {
 	// Implementation for provisioning tenant with API key
 
@@ -51,7 +52,7 @@ func (s *Service) Provision(
 	apiKeyRepo := s.factory.NewAPIKeyRepository(tx)
 	apiKeyService := apikey.NewService(apiKeyRepo)
 
-	issuedKey, err := apiKeyService.CreateKey(ctx, newTenant.ID, keyName)
+	issuedKey, err := apiKeyService.CreateInitialKey(ctx, newTenant.ID, keyName, permissions)
 	if err != nil {
 		return nil, fmt.Errorf("create initial API key: %w", err)
 	}

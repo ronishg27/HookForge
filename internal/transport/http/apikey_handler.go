@@ -16,6 +16,8 @@ type APIKeyManagementService interface {
 		ctx context.Context,
 		tenantID uuid.UUID,
 		name string,
+		permissions []apikey.Permission,
+		actorPermissions []apikey.Permission,
 	) (*apikey.IssuedKey, error)
 
 	List(
@@ -35,7 +37,8 @@ type APIKeyHandler struct {
 }
 
 type createdAPIKeyRequest struct {
-	Name string `json:"name"`
+	Name        string              `json:"name"`
+	Permissions []apikey.Permission `json:"permissions"`
 }
 
 type createdAPIKeyResponse struct {
@@ -80,6 +83,8 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 		c.Request.Context(),
 		identity.TenantID,
 		request.Name,
+		request.Permissions,
+		identity.Permissions,
 	)
 
 	if err != nil {

@@ -1,0 +1,57 @@
+package apikey
+
+type Permission string
+
+const (
+	PermissionEventsWrite Permission = "events:write"
+
+	PermissionAPIKeysRead  Permission = "apikeys:read"
+	PermissionAPIKeysWrite Permission = "apikeys:write"
+)
+
+var supportedPermissions = map[Permission]struct{}{
+	PermissionEventsWrite:  {},
+	PermissionAPIKeysRead:  {},
+	PermissionAPIKeysWrite: {},
+}
+
+func ValidatePermissions(permissions []Permission) error {
+	seen := make(map[Permission]struct{}, len(permissions))
+
+	for _, p := range permissions {
+		if _, ok := supportedPermissions[p]; !ok {
+			return ErrInvalidPermissions
+		}
+
+		if _, exists := seen[p]; exists {
+			return ErrInvalidPermissions
+		}
+
+		seen[p] = struct{}{}
+	}
+	return nil
+}
+
+func permissionsToStrings(permissions []Permission) []string {
+	values := make([]string, len(permissions))
+
+	for i, p := range permissions {
+		values[i] = string(p)
+	}
+
+	return values
+}
+
+func permissionsFromStrings(values []string) ([]Permission, error) {
+	permissions := make([]Permission, len(values))
+
+	for i, v := range values {
+		permissions[i] = Permission(v)
+	}
+
+	if err := ValidatePermissions(permissions); err != nil {
+		return nil, err
+	}
+
+	return permissions, nil
+}

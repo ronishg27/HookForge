@@ -31,9 +31,10 @@ func (p *PostgresRepository) Create(ctx context.Context, key *APIKey) error {
 				tenant_id,
 				name, 
 				key_prefix,
-				key_hash
+				key_hash,
+				permissions
 			)
-		VALUES ($1, $2, $3, $4, $5)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING created_at
 	`
 
@@ -45,6 +46,7 @@ func (p *PostgresRepository) Create(ctx context.Context, key *APIKey) error {
 		key.Name,
 		key.KeyPrefix,
 		key.KeyHash,
+		permissionsToStrings(key.Permissions),
 	).Scan(&key.CreatedAt)
 
 	if err != nil {
@@ -58,18 +60,20 @@ func (p *PostgresRepository) GetByHash(ctx context.Context, hash string) (*APIKe
 
 	query :=
 		`
-		SELECT id, tenant_id, name, key_prefix, key_hash, created_at, last_used_at, revoked_at
+		SELECT id, tenant_id, name, key_prefix, key_hash, permissions, created_at, last_used_at, revoked_at
 		FROM api_keys
 		WHERE key_hash = $1
 	`
 
 	key := &APIKey{}
+	var permissionValues []string
 	err := p.db.QueryRow(ctx, query, hash).Scan(
 		&key.ID,
 		&key.TenantID,
 		&key.Name,
 		&key.KeyPrefix,
 		&key.KeyHash,
+		&permissionValues,
 		&key.CreatedAt,
 		&key.LastUsedAt,
 		&key.RevokedAt,
@@ -83,6 +87,10 @@ func (p *PostgresRepository) GetByHash(ctx context.Context, hash string) (*APIKe
 		return nil, fmt.Errorf("get API key by hash: %w", err)
 	}
 
+	key.Permissions, err = permissionsFromStrings(permissionValues)
+	if err != nil {
+		return nil, fmt.Errorf("get API key by hash: %w", err)
+	}
 	return key, nil
 
 }
@@ -96,6 +104,7 @@ func (p *PostgresRepository) ListByTenantID(ctx context.Context, tenantID uuid.U
 			name,
 			key_prefix,
 			key_hash,
+			permissions,
 			created_at,
 			last_used_at,
 			revoked_at
@@ -115,17 +124,24 @@ func (p *PostgresRepository) ListByTenantID(ctx context.Context, tenantID uuid.U
 
 	for rows.Next() {
 		var key APIKey
+		var permissionValues []string
 		if err := rows.Scan(
 			&key.ID,
 			&key.TenantID,
 			&key.Name,
 			&key.KeyPrefix,
 			&key.KeyHash,
+			&permissionValues,
 			&key.CreatedAt,
 			&key.LastUsedAt,
 			&key.RevokedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan API key: %w", err)
+		}
+
+		key.Permissions, err = permissionsFromStrings(permissionValues)
+		if err != nil {
+			return nil, fmt.Errorf("get API key by hash: %w", err)
 		}
 
 		keys = append(keys, key)

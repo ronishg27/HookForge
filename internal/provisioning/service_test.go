@@ -159,6 +159,11 @@ func TestService_Provision_Success(t *testing.T) {
 		context.Background(),
 		"  HookForge  ",
 		"  Initial Key  ",
+		[]apikey.Permission{
+			apikey.PermissionEventsWrite,
+			apikey.PermissionAPIKeysRead,
+			apikey.PermissionAPIKeysWrite,
+		},
 	)
 	if err != nil {
 		t.Fatalf("Provision() error = %v", err)
@@ -218,6 +223,11 @@ func TestService_Provision_BeginFailure(t *testing.T) {
 		context.Background(),
 		"HookForge",
 		"Initial Key",
+		[]apikey.Permission{
+			apikey.PermissionEventsWrite,
+			apikey.PermissionAPIKeysRead,
+			apikey.PermissionAPIKeysWrite,
+		},
 	)
 
 	if result != nil {
@@ -251,6 +261,11 @@ func TestService_Provision_TenantCreationFailure(t *testing.T) {
 		context.Background(),
 		"HookForge",
 		"Initial Key",
+		[]apikey.Permission{
+			apikey.PermissionEventsWrite,
+			apikey.PermissionAPIKeysRead,
+			apikey.PermissionAPIKeysWrite,
+		},
 	)
 
 	if result != nil {
@@ -296,6 +311,11 @@ func TestService_Provision_APIKeyCreationFailure(t *testing.T) {
 		context.Background(),
 		"HookForge",
 		"Initial Key",
+		[]apikey.Permission{
+			apikey.PermissionEventsWrite,
+			apikey.PermissionAPIKeysRead,
+			apikey.PermissionAPIKeysWrite,
+		},
 	)
 
 	if result != nil {
@@ -339,6 +359,11 @@ func TestService_Provision_CommitFailure(t *testing.T) {
 		context.Background(),
 		"HookForge",
 		"Initial Key",
+		[]apikey.Permission{
+			apikey.PermissionEventsWrite,
+			apikey.PermissionAPIKeysRead,
+			apikey.PermissionAPIKeysWrite,
+		},
 	)
 
 	if result != nil {

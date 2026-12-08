@@ -27,22 +27,41 @@ func (s *Service) CreateKey(
 	ctx context.Context,
 	tenantID uuid.UUID,
 	name string,
+	permissions []Permission,
+	actorPermissions []Permission,
 ) (*IssuedKey, error) {
 
-	if tenantID == uuid.Nil {
-		return nil, fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
+	if err := validateCreateKeyInput(tenantID, name); err != nil {
+		return nil, err
+	}
+
+	if err := ValidatePermissions(actorPermissions); err != nil {
+		return nil, err
+	}
+
+	if err := ValidatePermissions(permissions); err != nil {
+		return nil, err
 	}
 
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, fmt.Errorf("%w: key name is required", ErrInvalidInput)
+
+	allowed := make(map[Permission]struct{}, len(actorPermissions))
+
+	for _, p := range actorPermissions {
+		allowed[p] = struct{}{}
 	}
 
-	if utf8.RuneCountInString(name) > 100 {
-		return nil, fmt.Errorf("%w: key name must not exceed 100 characters", ErrInvalidInput)
+	for _, p := range permissions {
+		if _, ok := allowed[p]; !ok {
+			return nil, fmt.Errorf(
+				"%w: cannot grant permission %q",
+				ErrInvalidPermissions,
+				p,
+			)
+		}
 	}
 
-	return s.createKey(ctx, tenantID, name)
+	return s.createKey(ctx, tenantID, name, permissions)
 }
 
 func (s *Service) Validate(
@@ -122,10 +141,33 @@ func (s *Service) UpdateLastUsed(
 	return nil
 }
 
+// CreateInitialKey creates an API key during trusted tenant provisioning.
+// It must not be exposed through ordinary API routes.
+func (s *Service) CreateInitialKey(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	name string,
+	permissions []Permission,
+) (*IssuedKey, error) {
+	if err := validateCreateKeyInput(tenantID, name); err != nil {
+		return nil, err
+	}
+
+	if err := ValidatePermissions(permissions); err != nil {
+		return nil, err
+	}
+
+	name = strings.TrimSpace(name)
+	return s.createKey(ctx, tenantID, name, permissions)
+}
+
+// ------ HELPER FUNCTIONS ------
+
 func (s *Service) createKey(
 	ctx context.Context,
 	tenantID uuid.UUID,
 	name string,
+	permissions []Permission,
 ) (*IssuedKey, error) {
 
 	rawKey, err := generateRawKey()
@@ -134,11 +176,12 @@ func (s *Service) createKey(
 	}
 
 	key := &APIKey{
-		ID:        uuid.New(),
-		TenantID:  tenantID,
-		Name:      name,
-		KeyPrefix: extractKeyPrefix(rawKey),
-		KeyHash:   hashKey(rawKey),
+		ID:          uuid.New(),
+		TenantID:    tenantID,
+		Name:        name,
+		KeyPrefix:   extractKeyPrefix(rawKey),
+		KeyHash:     hashKey(rawKey),
+		Permissions: append([]Permission(nil), permissions...),
 	}
 
 	if err := s.repo.Create(ctx, key); err != nil {
@@ -149,4 +192,25 @@ func (s *Service) createKey(
 		APIKey: *key,
 		RawKey: rawKey,
 	}, nil
+}
+
+func validateCreateKeyInput(tenantID uuid.UUID, name string) error {
+	if tenantID == uuid.Nil {
+		return fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
+	}
+
+	if !utf8.ValidString(name) {
+		return fmt.Errorf("%w: key name must be valid UTF-8", ErrInvalidInput)
+	}
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("%w: key name is required", ErrInvalidInput)
+	}
+
+	if utf8.RuneCountInString(name) > 100 {
+		return fmt.Errorf("%w: key name must not exceed 100 characters", ErrInvalidInput)
+	}
+
+	return nil
 }

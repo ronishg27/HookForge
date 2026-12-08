@@ -7,12 +7,13 @@ import (
 )
 
 type APIKey struct {
-	ID         uuid.UUID
-	TenantID   uuid.UUID
-	Name       string
-	KeyPrefix  string
-	KeyHash    string
-	CreatedAt  time.Time
-	LastUsedAt *time.Time
-	RevokedAt  *time.Time
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	Name        string
+	KeyPrefix   string
+	KeyHash     string
+	CreatedAt   time.Time
+	LastUsedAt  *time.Time
+	RevokedAt   *time.Time
+	Permissions []Permission
 }

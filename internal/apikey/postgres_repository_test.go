@@ -44,6 +44,10 @@ func TestPostgresRepository_Create(t *testing.T) {
 	ctx := context.Background()
 
 	key := newTestAPIKey(tenantID)
+	key.Permissions = []Permission{
+		PermissionEventsWrite,
+		PermissionAPIKeysRead,
+	}
 
 	if err := repo.Create(ctx, key); err != nil {
 		t.Fatalf("create API key: %v", err)
@@ -60,6 +64,24 @@ func TestPostgresRepository_Create(t *testing.T) {
 
 	if got.ID != key.ID {
 		t.Errorf("expected ID %s, got %s", key.ID, got.ID)
+	}
+
+	if len(got.Permissions) != len(key.Permissions) {
+		t.Fatalf(
+			"expected %d permissions, got %d",
+			len(key.Permissions),
+			len(got.Permissions),
+		)
+	}
+
+	for i, permission := range key.Permissions {
+		if got.Permissions[i] != permission {
+			t.Errorf(
+				"expected permission %q, got %q",
+				permission,
+				got.Permissions[i],
+			)
+		}
 	}
 }
 
@@ -82,6 +104,15 @@ func TestPostgresRepository_ListByTenantID(t *testing.T) {
 
 	first := newTestAPIKey(tenantID)
 	second := newTestAPIKey(tenantID)
+
+	first.Permissions = []Permission{
+		PermissionEventsWrite,
+	}
+
+	second.Permissions = []Permission{
+		PermissionAPIKeysRead,
+		PermissionAPIKeysWrite,
+	}
 
 	if err := repo.Create(ctx, first); err != nil {
 		t.Fatalf("create first API key: %v", err)

@@ -22,8 +22,9 @@ type APIKeyLastUsedUpdater interface {
 }
 
 type AuthenticatedIdentity struct {
-	APIKeyID uuid.UUID
-	TenantID uuid.UUID
+	APIKeyID    uuid.UUID
+	TenantID    uuid.UUID
+	Permissions []apikey.Permission
 }
 
 func APIKeyAuth(
@@ -79,8 +80,9 @@ func APIKeyAuth(
 		}
 
 		c.Set(authenticatedAPIKeyContextKey, AuthenticatedIdentity{
-			APIKeyID: apiKey.ID,
-			TenantID: apiKey.TenantID,
+			APIKeyID:    apiKey.ID,
+			TenantID:    apiKey.TenantID,
+			Permissions: append([]apikey.Permission(nil), apiKey.Permissions...),
 		})
 		c.Next()
 	}

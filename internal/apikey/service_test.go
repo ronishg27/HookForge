@@ -84,7 +84,7 @@ func TestService_CreateKey_Success(t *testing.T) {
 
 	tenantID := uuid.New()
 
-	issued, err := service.CreateKey(context.Background(), tenantID, "  Development Key  ")
+	issued, err := service.CreateKey(context.Background(), tenantID, "  Development Key  ", nil, nil)
 	if err != nil {
 		t.Fatalf("CreateKey() error = %v", err)
 	}
@@ -125,7 +125,7 @@ func TestService_CreateKey_Success(t *testing.T) {
 func TestService_CreateKey_EmptyTenantID(t *testing.T) {
 	service := NewService(&fakeRepository{})
 
-	_, err := service.CreateKey(context.Background(), uuid.Nil, "Development Key")
+	_, err := service.CreateKey(context.Background(), uuid.Nil, "Development Key", nil, nil)
 
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput, got %v", err)
@@ -135,7 +135,7 @@ func TestService_CreateKey_EmptyTenantID(t *testing.T) {
 func TestService_CreateKey_EmptyName(t *testing.T) {
 	service := NewService(&fakeRepository{})
 
-	_, err := service.CreateKey(context.Background(), uuid.New(), "   ")
+	_, err := service.CreateKey(context.Background(), uuid.New(), "   ", nil, nil)
 
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput, got %v", err)
@@ -150,7 +150,7 @@ func TestService_CreateKey_NameTooLong(t *testing.T) {
 		name[i] = 'a'
 	}
 
-	_, err := service.CreateKey(context.Background(), uuid.New(), string(name))
+	_, err := service.CreateKey(context.Background(), uuid.New(), string(name), nil, nil)
 
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput, got %v", err)
@@ -162,7 +162,7 @@ func TestService_CreateKey_RepositoryError(t *testing.T) {
 	repo := &fakeRepository{createErr: expectedErr}
 	service := NewService(repo)
 
-	_, err := service.CreateKey(context.Background(), uuid.New(), "Development Key")
+	_, err := service.CreateKey(context.Background(), uuid.New(), "Development Key", nil, nil)
 
 	if !errors.Is(err, expectedErr) {
 		t.Fatalf("expected repository error, got %v", err)
@@ -338,5 +338,81 @@ func TestService_Revoke_Success(t *testing.T) {
 
 	if repo.revokedKeyID != keyID {
 		t.Error("unexpected key ID passed to repository")
+	}
+}
+
+func TestService_CreateKey_PermissionDelegationSuccess(t *testing.T) {
+	repo := &fakeRepository{}
+	service := NewService(repo)
+
+	actorPermissions := []Permission{
+		PermissionEventsWrite,
+		PermissionAPIKeysRead,
+	}
+
+	requestedPermissions := []Permission{
+		PermissionEventsWrite,
+	}
+
+	issued, err := service.CreateKey(
+		context.Background(),
+		uuid.New(),
+		"Delegated Key",
+		requestedPermissions,
+		actorPermissions,
+	)
+	if err != nil {
+		t.Fatalf("CreateKey() error = %v", err)
+	}
+
+	if issued == nil {
+		t.Fatal("CreateKey() returned nil")
+	}
+
+	if len(issued.APIKey.Permissions) != 1 ||
+		issued.APIKey.Permissions[0] != PermissionEventsWrite {
+		t.Errorf("unexpected permissions: %v", issued.APIKey.Permissions)
+	}
+}
+
+func TestService_CreateKey_RejectsUnauthorizedPermission(t *testing.T) {
+	repo := &fakeRepository{}
+	service := NewService(repo)
+
+	_, err := service.CreateKey(
+		context.Background(),
+		uuid.New(),
+		"Unauthorized Key",
+		[]Permission{PermissionAPIKeysWrite},
+		[]Permission{PermissionEventsWrite},
+	)
+
+	if !errors.Is(err, ErrInvalidPermissions) {
+		t.Errorf("expected ErrInvalidPermissions, got %v", err)
+	}
+
+	if repo.created != nil {
+		t.Error("expected repository Create() not to be called")
+	}
+}
+
+func TestService_CreateKey_RejectsGrantWithoutActorPermissions(t *testing.T) {
+	repo := &fakeRepository{}
+	service := NewService(repo)
+
+	_, err := service.CreateKey(
+		context.Background(),
+		uuid.New(),
+		"Unauthorized Key",
+		[]Permission{PermissionEventsWrite},
+		nil,
+	)
+
+	if !errors.Is(err, ErrInvalidPermissions) {
+		t.Errorf("expected ErrInvalidPermissions, got %v", err)
+	}
+
+	if repo.created != nil {
+		t.Error("expected repository Create() not to be called")
 	}
 }
