@@ -148,7 +148,7 @@ func (f *fakeDeliveryRepository) StartAttempt(ctx context.Context, deliveryID uu
 func (f *fakeDeliveryRepository) CompleteAttempt(ctx context.Context, attemptID uuid.UUID, result AttemptResult) error {
 	return nil
 }
-func (f *fakeDeliveryRepository) RecoverExpiredLeases(ctx context.Context, limit int) (int, error) {
+func (f *fakeDeliveryRepository) RecoverExpiredLeases(ctx context.Context, limit int, maxAttempts int) (int, error) {
 	return 0, nil
 }
 

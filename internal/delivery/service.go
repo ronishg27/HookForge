@@ -129,7 +129,7 @@ func (s *Service) ReplayDelivery(
 		EndpointID:         original.EndpointID,
 		Status:             StatusPending,
 		AttemptCount:       0,
-		NextAttemptAt:      time.Now().UTC(),
+		NextAttemptAt:      ptrTime(time.Now().UTC()),
 		ReplayOfDeliveryID: &input.DeliveryID,
 	}
 
@@ -138,4 +138,8 @@ func (s *Service) ReplayDelivery(
 	}
 
 	return newDelivery, nil
+}
+
+func ptrTime(t time.Time) *time.Time {
+	return &t
 }

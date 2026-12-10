@@ -23,7 +23,7 @@ type Delivery struct {
 	EndpointID         uuid.UUID
 	Status             DeliveryStatus
 	AttemptCount       int
-	NextAttemptAt      time.Time
+	NextAttemptAt      *time.Time
 	LeaseToken         *uuid.UUID
 	LeaseExpiresAt     *time.Time
 	CompletedAt        *time.Time

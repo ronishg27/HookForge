@@ -95,7 +95,7 @@ type deliveryResponse struct {
 	EndpointID         uuid.UUID  `json:"endpoint_id"`
 	Status             string     `json:"status"`
 	AttemptCount       int        `json:"attempt_count"`
-	NextAttemptAt      time.Time  `json:"next_attempt_at"`
+	NextAttemptAt      *time.Time `json:"next_attempt_at,omitempty"`
 	CompletedAt        *time.Time `json:"completed_at"`
 	ReplayOfDeliveryID *uuid.UUID `json:"replay_of_delivery_id"`
 	CreatedAt          time.Time  `json:"created_at"`

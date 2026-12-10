@@ -11,6 +11,7 @@ type ExpiredLeaseRecoverer interface {
 	RecoverExpiredLeases(
 		ctx context.Context,
 		limit int,
+		maxAttempts int,
 	) (int, error)
 }
 
@@ -18,12 +19,14 @@ type RecoveryLoop struct {
 	repository   ExpiredLeaseRecoverer
 	batchSize    int
 	pollInterval time.Duration
+	maxAttempts  int
 }
 
 func NewRecoveryLoop(
 	repository ExpiredLeaseRecoverer,
 	batchSize int,
 	pollInterval time.Duration,
+	maxAttempts int,
 ) (*RecoveryLoop, error) {
 	if repository == nil {
 		return nil, fmt.Errorf("recovery repository is required")
@@ -37,10 +40,15 @@ func NewRecoveryLoop(
 		return nil, fmt.Errorf("recovery polling interval must be positive")
 	}
 
+	if maxAttempts <= 0 {
+		return nil, fmt.Errorf("maxAttempts must be positive")
+	}
+
 	return &RecoveryLoop{
 		repository:   repository,
 		batchSize:    batchSize,
 		pollInterval: pollInterval,
+		maxAttempts:  maxAttempts,
 	}, nil
 }
 
@@ -70,6 +78,7 @@ func (r *RecoveryLoop) recover(ctx context.Context) {
 	recovered, err := r.repository.RecoverExpiredLeases(
 		ctx,
 		r.batchSize,
+		r.maxAttempts,
 	)
 	if err != nil {
 		if ctx.Err() == nil {

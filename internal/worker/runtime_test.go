@@ -43,6 +43,7 @@ func (r *runtimeTestRepository) RenewLease(
 func (r *runtimeTestRepository) RecoverExpiredLeases(
 	context.Context,
 	int,
+	int,
 ) (int, error) {
 	return 0, nil
 }
@@ -79,6 +80,7 @@ func newRuntimeTestConfig() RuntimeConfig {
 		RecoveryBatchSize:      100,
 		RecoveryPollInterval:   time.Hour,
 		ShutdownGracePeriod:    time.Second,
+		MaxDeliveryAttempts:    8,
 	}
 }
 

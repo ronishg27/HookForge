@@ -128,7 +128,7 @@ func TestIngestionToWebhookDelivery(t *testing.T) {
 	eventRepo := event.NewPostgresRepository(pool)
 	endpointRepo := endpoint.NewPostgresRepository(pool)
 	endpointService := endpoint.NewService(endpointRepo, manager)
-	deliveryRepo := delivery.NewPostgresRepository(pool)
+	deliveryRepo := delivery.NewPostgresRepository(pool, pool)
 
 	// 9. Build real webhook client pointing to test server
 	webhookClient := newTestWebhookClient(server)
@@ -164,6 +164,7 @@ func TestIngestionToWebhookDelivery(t *testing.T) {
 			RecoveryBatchSize:      10,
 			RecoveryPollInterval:   1 * time.Second,
 			ShutdownGracePeriod:    5 * time.Second,
+			MaxDeliveryAttempts:    8,
 		},
 	)
 	if err != nil {

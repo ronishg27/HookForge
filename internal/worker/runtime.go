@@ -23,6 +23,7 @@ type RuntimeConfig struct {
 	RecoveryBatchSize      int
 	RecoveryPollInterval   time.Duration
 	ShutdownGracePeriod    time.Duration
+	MaxDeliveryAttempts    int
 }
 
 type Runtime struct {
@@ -168,6 +169,10 @@ func NewRuntime(
 		return nil, fmt.Errorf("shutdown grace period must be positive")
 	}
 
+	if cfg.MaxDeliveryAttempts <= 0 {
+		return nil, fmt.Errorf("max delivery attempts must be positive")
+	}
+
 	jobs := make(chan Job, cfg.ChannelCapacity)
 
 	leaseProcessor, err := NewLeaseManagingProcessor(
@@ -197,6 +202,7 @@ func NewRuntime(
 		repository,
 		cfg.RecoveryBatchSize,
 		cfg.RecoveryPollInterval,
+		cfg.MaxDeliveryAttempts,
 	)
 
 	if err != nil {

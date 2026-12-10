@@ -15,3 +15,9 @@ type Querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
+
+// TxStarter is implemented by types that can begin a transaction.
+// *pgxpool.Pool satisfies this; pgx.Tx does not (no nested transactions).
+type TxStarter interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}

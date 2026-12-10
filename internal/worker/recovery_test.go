@@ -9,20 +9,23 @@ import (
 )
 
 type fakeExpiredLeaseRecoverer struct {
-	mu     sync.Mutex
-	calls  int
-	limits []int
-	err    error
-	called chan struct{}
+	mu          sync.Mutex
+	calls       int
+	limits      []int
+	maxAttempts []int
+	err         error
+	called      chan struct{}
 }
 
 func (f *fakeExpiredLeaseRecoverer) RecoverExpiredLeases(
 	_ context.Context,
 	limit int,
+	maxAttempts int,
 ) (int, error) {
 	f.mu.Lock()
 	f.calls++
 	f.limits = append(f.limits, limit)
+	f.maxAttempts = append(f.maxAttempts, maxAttempts)
 	f.mu.Unlock()
 
 	if f.called != nil {
@@ -47,34 +50,40 @@ func TestNewRecoveryLoop_InvalidInputs(t *testing.T) {
 		repository   ExpiredLeaseRecoverer
 		batchSize    int
 		pollInterval time.Duration
+		maxAttempts  int
 	}{
 		{
 			name:         "NilRepository",
 			batchSize:    100,
 			pollInterval: 5 * time.Second,
+			maxAttempts:  8,
 		},
 		{
 			name:         "ZeroBatchSize",
 			repository:   repository,
 			batchSize:    0,
 			pollInterval: 5 * time.Second,
+			maxAttempts:  8,
 		},
 		{
 			name:         "NegativeBatchSize",
 			repository:   repository,
 			batchSize:    -1,
 			pollInterval: 5 * time.Second,
+			maxAttempts:  8,
 		},
 		{
-			name:       "ZeroPollInterval",
-			repository: repository,
-			batchSize:  100,
+			name:        "ZeroPollInterval",
+			repository:  repository,
+			batchSize:   100,
+			maxAttempts: 8,
 		},
 		{
 			name:         "NegativePollInterval",
 			repository:   repository,
 			batchSize:    100,
 			pollInterval: -time.Second,
+			maxAttempts:  8,
 		},
 	}
 
@@ -84,6 +93,7 @@ func TestNewRecoveryLoop_InvalidInputs(t *testing.T) {
 				tt.repository,
 				tt.batchSize,
 				tt.pollInterval,
+				tt.maxAttempts,
 			)
 
 			if err == nil {
@@ -102,6 +112,7 @@ func TestRecoveryLoop_Run_RecoversImmediately(t *testing.T) {
 		repository,
 		100,
 		time.Hour,
+		8,
 	)
 	if err != nil {
 		t.Fatalf("create recovery loop: %v", err)
@@ -151,6 +162,7 @@ func TestRecoveryLoop_Run_PollsPeriodically(t *testing.T) {
 		repository,
 		50,
 		20*time.Millisecond,
+		8,
 	)
 	if err != nil {
 		t.Fatalf("create recovery loop: %v", err)
@@ -205,6 +217,7 @@ func TestRecoveryLoop_Run_ContinuesAfterRepositoryError(t *testing.T) {
 		repository,
 		100,
 		20*time.Millisecond,
+		8,
 	)
 	if err != nil {
 		t.Fatalf("create recovery loop: %v", err)

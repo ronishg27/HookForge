@@ -61,7 +61,7 @@ func New(
 	subscriptionRepo := endpoint.NewPostgresSubscriptionRepository(pool, pool)
 	subscriptionService := endpoint.NewSubscriptionService(endpointRepo, subscriptionRepo)
 	eventRepo := event.NewPostgresRepository(pool)
-	deliveryRepo := delivery.NewPostgresRepository(pool)
+	deliveryRepo := delivery.NewPostgresRepository(pool, pool)
 	deliveryService := delivery.NewService(deliveryRepo, endpointService)
 
 	apiKeyRepo := apikey.NewPostgresRepository(pool)
@@ -123,6 +123,7 @@ func New(
 			RecoveryBatchSize:      cfg.RecoveryBatchSize,
 			RecoveryPollInterval:   cfg.RecoveryPollInterval,
 			ShutdownGracePeriod:    cfg.ShutdownGracePeriod,
+			MaxDeliveryAttempts:    cfg.MaxDeliveryAttempts,
 		},
 	)
 	if err != nil {

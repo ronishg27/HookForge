@@ -12,7 +12,8 @@ import (
 )
 
 type PostgresRepository struct {
-	db database.Querier
+	db        database.Querier
+	txStarter database.TxStarter
 }
 
 const maxResponseBodyBytes = 64 * 1024
@@ -516,37 +517,137 @@ func (r *PostgresRepository) ListAttempts(
 func (r *PostgresRepository) RecoverExpiredLeases(
 	ctx context.Context,
 	limit int,
+	maxAttempts int,
 ) (int, error) {
 	if limit <= 0 {
 		return 0, fmt.Errorf("%w: recovery limit must be positive", ErrInvalidInput)
 	}
 
-	tag, err := r.db.Exec(ctx, `
-		WITH expired_deliveries AS (
-			SELECT id
-			FROM deliveries
-			WHERE status = 'processing'
-			  AND lease_expires_at <= NOW()
-			ORDER BY lease_expires_at, id
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		)
-		UPDATE deliveries AS d
-		SET
-			status = 'retry_scheduled',
-			next_attempt_at = NOW(),
-			lease_token = NULL,
-			lease_expires_at = NULL,
-			updated_at = NOW()
-		FROM expired_deliveries
-		WHERE d.id = expired_deliveries.id
-	`, limit)
-
-	if err != nil {
-		return 0, fmt.Errorf("recover expired delivery leases: %w", err)
+	if maxAttempts <= 0 {
+		return 0, fmt.Errorf("%w: maxAttempts must be positive", ErrInvalidInput)
 	}
 
-	return int(tag.RowsAffected()), nil
+	if r.txStarter == nil {
+		return 0, fmt.Errorf("recovery requires a TxStarter; pass a *pgxpool.Pool or implement database.TxStarter")
+	}
+
+	tx, err := r.txStarter.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin recovery transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// First, select expired deliveries with their attempt counts
+	// We need to lock them to prevent concurrent modifications
+	rows, err := tx.Query(ctx, `
+		SELECT id, attempt_count
+		FROM deliveries
+		WHERE status = 'processing'
+		  AND lease_expires_at <= NOW()
+		ORDER BY lease_expires_at, id
+		LIMIT $1
+		FOR UPDATE SKIP LOCKED
+	`, limit)
+	if err != nil {
+		return 0, fmt.Errorf("select expired deliveries: %w", err)
+	}
+
+	type expiredDelivery struct {
+		id           uuid.UUID
+		attemptCount int
+	}
+	var expired []expiredDelivery
+	for rows.Next() {
+		var d expiredDelivery
+		if err := rows.Scan(&d.id, &d.attemptCount); err != nil {
+			return 0, fmt.Errorf("scan expired delivery: %w", err)
+		}
+		expired = append(expired, d)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate expired deliveries: %w", err)
+	}
+	rows.Close()
+
+	if len(expired) == 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return 0, fmt.Errorf("commit empty recovery: %w", err)
+		}
+		return 0, nil
+	}
+
+	// Update each delivery and its incomplete attempt atomically within the transaction
+	// Use PostgreSQL NOW() for consistent timestamps across attempt and delivery updates
+	recoveredCount := 0
+	for _, d := range expired {
+		// Mark the incomplete attempt as interrupted
+		_, err = tx.Exec(ctx, `
+			UPDATE delivery_attempts
+			SET
+				completed_at = NOW(),
+				error_message = 'worker lease expired; attempt interrupted by recovery',
+				duration_ms = NULL
+			WHERE delivery_id = $1
+			  AND completed_at IS NULL
+		`, d.id)
+		if err != nil {
+			return 0, fmt.Errorf("mark interrupted attempt: %w", err)
+		}
+
+		// Determine new delivery state based on attempt budget
+		var newStatus string
+		var nextAttemptAt any
+		var completedAt any
+
+		if d.attemptCount >= maxAttempts {
+			newStatus = "failed"
+			completedAt = "NOW()"
+			nextAttemptAt = nil
+		} else {
+			newStatus = "retry_scheduled"
+			nextAttemptAt = "NOW()"
+			completedAt = nil
+		}
+
+		// Update the delivery using PostgreSQL NOW() for consistency
+		query := `
+			UPDATE deliveries
+			SET
+				status = $2,
+				next_attempt_at = ` + formatValue(nextAttemptAt) + `,
+				completed_at = ` + formatValue(completedAt) + `,
+				lease_token = NULL,
+				lease_expires_at = NULL,
+				updated_at = NOW()
+			WHERE id = $1
+			  AND status = 'processing'
+			  AND lease_expires_at <= NOW()
+		`
+		tag, err := tx.Exec(ctx, query, d.id, newStatus)
+		if err != nil {
+			return 0, fmt.Errorf("update delivery: %w", err)
+		}
+
+		if tag.RowsAffected() != 1 {
+			return 0, fmt.Errorf("delivery update affected %d rows, expected 1; delivery %s may have been modified concurrently", tag.RowsAffected(), d.id)
+		}
+
+		recoveredCount++
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit recovery: %w", err)
+	}
+
+	return recoveredCount, nil
+}
+
+// formatValue returns the SQL literal for a value that may be nil or a string literal.
+func formatValue(v any) string {
+	if v == nil {
+		return "NULL"
+	}
+	return v.(string)
 }
 
 func (r *PostgresRepository) ListByTenantID(
@@ -649,9 +750,10 @@ func (r *PostgresRepository) listDeliveries(
 
 var _ Repository = (*PostgresRepository)(nil)
 
-func NewPostgresRepository(db database.Querier) *PostgresRepository {
+func NewPostgresRepository(db database.Querier, txStarter database.TxStarter) *PostgresRepository {
 	return &PostgresRepository{
-		db: db,
+		db:        db,
+		txStarter: txStarter,
 	}
 }
 

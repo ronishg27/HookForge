@@ -91,6 +91,7 @@ type Repository interface {
 	RecoverExpiredLeases(
 		ctx context.Context,
 		limit int,
+		maxAttempts int,
 	) (int, error)
 }
 

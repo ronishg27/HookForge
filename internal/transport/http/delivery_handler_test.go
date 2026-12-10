@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -262,6 +263,91 @@ func TestDeliveryHandler_Get_NotFound(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestDeliveryHandler_Get_NextAttemptAt_OmittedWhenNil(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenantID := uuid.New()
+	deliveryID := uuid.New()
+	now := time.Now().UTC()
+	// Delivery with nil NextAttemptAt (failed/delivered terminal state)
+	service := &fakeDeliveryService{getByIDResult: &delivery.Delivery{
+		ID:            deliveryID,
+		TenantID:      tenantID,
+		Status:        delivery.StatusDelivered,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		NextAttemptAt: nil,
+	}}
+	router := gin.New()
+	router.GET("/deliveries/:id", func(c *gin.Context) {
+		c.Set(authenticatedAPIKeyContextKey, AuthenticatedIdentity{APIKeyID: uuid.New(), TenantID: tenantID})
+		NewDeliveryHandler(service).Get(c)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/deliveries/"+deliveryID.String(), nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	// next_attempt_at should be omitted from JSON when nil
+	if _, ok := resp["next_attempt_at"]; ok {
+		t.Errorf("expected next_attempt_at to be omitted when nil, got %v", resp["next_attempt_at"])
+	}
+}
+
+func TestDeliveryHandler_Get_NextAttemptAt_SerializedWhenPresent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tenantID := uuid.New()
+	deliveryID := uuid.New()
+	now := time.Now().UTC()
+	nextAttempt := now.Add(time.Hour)
+	// Delivery with non-nil NextAttemptAt (retry_scheduled/pending)
+	service := &fakeDeliveryService{getByIDResult: &delivery.Delivery{
+		ID:            deliveryID,
+		TenantID:      tenantID,
+		Status:        delivery.StatusRetryScheduled,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		NextAttemptAt: &nextAttempt,
+	}}
+	router := gin.New()
+	router.GET("/deliveries/:id", func(c *gin.Context) {
+		c.Set(authenticatedAPIKeyContextKey, AuthenticatedIdentity{APIKeyID: uuid.New(), TenantID: tenantID})
+		NewDeliveryHandler(service).Get(c)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/deliveries/"+deliveryID.String(), nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	// next_attempt_at should be present and correctly formatted
+	nextAttemptAtVal, ok := resp["next_attempt_at"]
+	if !ok {
+		t.Fatal("expected next_attempt_at to be present when non-nil")
+	}
+
+	// Verify RFC3339 format (standard Go time.Time JSON marshaling)
+	gotTime, err := time.Parse(time.RFC3339Nano, nextAttemptAtVal.(string))
+	if err != nil {
+		t.Fatalf("next_attempt_at not RFC3339 format: %v", err)
+	}
+	if !gotTime.Equal(nextAttempt) {
+		t.Errorf("next_attempt_at mismatch: expected %v, got %v", nextAttempt, gotTime)
 	}
 }
 
